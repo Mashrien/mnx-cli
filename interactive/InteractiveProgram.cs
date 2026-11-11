@@ -1,8 +1,5 @@
 using System.Security.Cryptography;
-using Mash.IO.Format.MNX.Archive;
-using Mash.IO.Format.MNX.Archive.Resume;
-using ArchiveFile = Mash.IO.Format.MNX.MNX;
-using VirtualFile = Mash.IO.Format.MNX.VFile.VFile;
+using MNX;
 
 namespace Mash.UI.MNXFile.CLI;
 
@@ -24,7 +21,7 @@ internal sealed class InteractiveSession : IDisposable {
         "help", "open", "create", "close", "pwd", "cd", "list", "search", "info",
         "add", "extract", "delete", "compact", "verify", "quit"
         };
-    private ArchiveFile? _archive;
+    private Archive? _archive;
     private Guid _directory;
     private CancellationTokenSource? _operation;
     private readonly LineEditor _editor = new LineEditor();
@@ -159,7 +156,7 @@ internal sealed class InteractiveSession : IDisposable {
             throw new ArgumentException($"Unknown command '{command[0]}'. Type help for commands.");
             }
 
-        ArchiveFile archive = RequireArchive();
+        Archive archive = RequireArchive();
         List<string> arguments = new List<string> { name, archive.ArchivePath! };
         arguments.AddRange(command.Skip(1));
         if (name == "list") {
@@ -195,7 +192,7 @@ internal sealed class InteractiveSession : IDisposable {
         parsed.Require(1, 1);
         string path = Path.GetFullPath(parsed.Positionals[0]);
         string? password = CommandApplication.Password(parsed);
-        ArchiveFile opened = new ArchiveFile();
+        Archive opened = new Archive();
         try {
             try {
                 opened.Open(path, password);
@@ -225,19 +222,19 @@ internal sealed class InteractiveSession : IDisposable {
             }
 
         string? password = encrypt ? _editor.ReadPassword("New passphrase: ") : null;
-        ArchiveFile created = CommandApplication.CreateArchive(parsed, password);
+        Archive created = CommandApplication.CreateArchive(parsed, password);
         Close();
         _archive = created;
         _directory = created.RootDirectoryId;
         Console.WriteLine("Created " + created.ArchivePath);
         }
 
-    private ArchiveFile RequireArchive() {
+    private Archive RequireArchive() {
         return _archive ?? throw new InvalidOperationException("No archive is open. Use open ARCHIVE or create ARCHIVE.");
         }
 
     private string CurrentPath() {
-        ArchiveFile archive = RequireArchive();
+        Archive archive = RequireArchive();
         if (_directory == archive.RootDirectoryId) {
             return "/";
             }
@@ -271,14 +268,14 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private void ChangeDirectory(string path) {
-        ArchiveFile archive = RequireArchive();
+        Archive archive = RequireArchive();
         string resolved = ResolvePath(path);
         if (resolved == "/" || resolved == archive.RootDirectoryId.ToString()) {
             _directory = archive.RootDirectoryId;
             return;
             }
 
-        VirtualFile folder = CommandApplication.Resolve(archive, resolved);
+        VFile folder = CommandApplication.Resolve(archive, resolved);
         if (!folder.IsDirectory) {
             throw new ArgumentException("The selected entry is not an archive directory.");
             }
@@ -314,7 +311,7 @@ internal sealed class InteractiveSession : IDisposable {
             if (archivePath && _archive is not null) {
                 string resolved = ResolvePath(fragment);
                 foreach (KeyValuePair<Guid, string> entry in CommandApplication.Paths(_archive)) {
-                    VirtualFile file = _archive.GetFile(entry.Key)!;
+                    VFile file = _archive.GetFile(entry.Key)!;
                     string fullPath = "/" + entry.Value;
                     if (commandName == "cd" && !file.IsDirectory) {
                         continue;

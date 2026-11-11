@@ -69,13 +69,13 @@ Install the **.NET 10 SDK**; native builds also need the platform's Native AOT t
 (`clang` and development headers on Linux; Visual Studio C++ tools/Windows SDK on
 Windows). No installed .NET runtime is required to run the published executables.
 
-The projects pin **`Mash.MNXFile.Client` version `1.2.0-alpha.3`**. It is not yet on
+The projects pin **`Mash.MNXFile.Client` version `1.3.0-alpha.6`**. It is not yet on
 NuGet.org. Build that package from MNXFile first, then build this repository:
 
 ```sh
 git clone https://github.com/Mashrien/MNXFile.git
 git clone https://github.com/Mashrien/mnx-cli.git
-(cd MNXFile && MNXBuildNumber=3 ./build.sh --test)
+(cd MNXFile && MNXBuildNumber=6 ./build.sh --test)
 cd mnx-cli
 export MNXFILE_NATIVE_LIBRARY="$(realpath ../MNX_Builds/mnxfile/linux-x64/libmnxfile.so.1)"
 ./build.sh --test

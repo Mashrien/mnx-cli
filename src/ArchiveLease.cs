@@ -1,5 +1,4 @@
-using Mash.IO.Format.MNX.Archive;
-using ArchiveFile = Mash.IO.Format.MNX.MNX;
+using MNX;
 
 namespace Mash.UI.MNXFile.CLI;
 
@@ -7,8 +6,8 @@ namespace Mash.UI.MNXFile.CLI;
 internal sealed class ArchiveLease : IDisposable {
     private readonly bool _ownsArchive;
     private readonly List<EventHandler<OperationProgressArgs>> _progressHandlers = new List<EventHandler<OperationProgressArgs>>();
-    public ArchiveFile Archive { get; }
-    public ArchiveLease(ArchiveFile archive, bool ownsArchive) {
+    public Archive Archive { get; }
+    public ArchiveLease(Archive archive, bool ownsArchive) {
         Archive = archive;
         _ownsArchive = ownsArchive;
         }

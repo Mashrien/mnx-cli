@@ -1,6 +1,5 @@
 using System.Diagnostics;
-using Mash.IO.Format.MNX.Archive.Codecs;
-using Mash.IO.Format.MNX.Archive;
+using MNX;
 
 /// <summary>Periodic status lines keep long operations visibly alive, even during a stall.</summary>
 namespace Mash.UI.MNXFile.CLI;

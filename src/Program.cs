@@ -1,23 +1,19 @@
+using static MNX.Tools.FileSystem;
+using static MNX.Archive;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Mash.IO.Format.MNX.Archive.Codecs;
-using Mash.IO.Format.MNX.Archive.Resume;
-using Mash.IO.Format.MNX.Archive;
-using Mash.IO.Format.MNX.Tools;
-using Mash.IO.Format.MNX;
+using MNX;
 using Mash.UI.MNXFile.Tools;
-using ArchiveFile = Mash.IO.Format.MNX.MNX;
 using DiskFile = System.IO.File;
-using VirtualFile = Mash.IO.Format.MNX.VFile.VFile;
 
 namespace Mash.UI.MNXFile.CLI;
 
 internal sealed class CommandApplication {
     private const long MiB = 1024L * 1024;
-    private readonly ArchiveFile? _activeArchive;
+    private readonly Archive? _activeArchive;
     private readonly Guid _parentDirectory;
-    public CommandApplication(ArchiveFile? activeArchive = null, Guid parentDirectory = default) {
+    public CommandApplication(Archive? activeArchive = null, Guid parentDirectory = default) {
         _activeArchive = activeArchive;
         _parentDirectory = parentDirectory;
         }
@@ -55,16 +51,16 @@ internal sealed class CommandApplication {
         }
 
     private static int Create(Arguments args) {
-        using ArchiveFile archive = CreateArchive(args);
+        using Archive archive = CreateArchive(args);
         Console.WriteLine($"Created {archive.ArchivePath} ({archive.Compression}, level {archive.CompressionLevel}, " + $"layout {archive.CompressionLayout}, chunk {archive.ChunkSize:N0}, " + $"encrypted: {archive.IsEncrypted}).");
         return 0;
         }
 
-    internal static ArchiveFile CreateArchive(Arguments args, string? password = null) {
+    internal static Archive CreateArchive(Arguments args, string? password = null) {
         args.Require(1, 1);
         string path = Path.GetFullPath(args.Positionals[0]);
         ArchiveCompression codec = ParseCompression(args.Get("compression") ?? "none");
-        ArchiveFile archive = new ArchiveFile();
+        Archive archive = new Archive();
         try {
             archive.Options.ChunkSize = args.Get("chunk-size") is { } chunkSize ? int.Parse(chunkSize, CultureInfo.InvariantCulture) : 32768;
             archive.Options.Compression = codec;
@@ -85,14 +81,14 @@ internal sealed class CommandApplication {
     private int Add(Arguments args) {
         args.Require(2, int.MaxValue);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
-        string[] inputs = args.Positionals.Skip(1).Select(Path.GetFullPath).Where(path => !FileSystemTools.IsLink(new FileInfo(path))).ToArray();
+        Archive archive = lease.Archive;
+        string[] inputs = args.Positionals.Skip(1).Select(Path.GetFullPath).Where(path => !IsLink(new FileInfo(path))).ToArray();
         CheckInputs(archive, inputs, _parentDirectory);
         archive.Options.OverrideByDefault = false;
         archive.Options.ProgressReportFrequency = 1000;
         using ProgressDisplay progress = new ProgressDisplay("add");
         foreach (string path in inputs) {
-            ArchiveFile.ReturnCode queued = DiskFile.Exists(path) ? archive.Queue_AddFile(new FileInfo(path), _parentDirectory) : archive.Queue_AddDirectory(new DirectoryInfo(path), _parentDirectory);
+            ReturnCode queued = DiskFile.Exists(path) ? archive.Queue_AddFile(new FileInfo(path), _parentDirectory) : archive.Queue_AddDirectory(new DirectoryInfo(path), _parentDirectory);
             RequireSuccess(queued, "queue");
             }
 
@@ -140,7 +136,7 @@ internal sealed class CommandApplication {
         QueuePayload? saved = RemainingQueue.Read(queueFile);
         string archivePath = args.Positionals.Count == 2 ? Path.GetFullPath(args.Positionals[1]) : RemainingQueue.LocateArchive(queueFile, saved);
         string? password = Password(args) ?? ResumePassword.Read(queueFile, archivePath);
-        using ArchiveFile archive = new ArchiveFile().Open(archivePath, password);
+        using Archive archive = new Archive().Open(archivePath, password);
         archive.Options.OverrideByDefault = false;
         archive.Options.ProgressReportFrequency = 1000;
         archive.LoadRemainingQueue(queueFile);
@@ -164,7 +160,7 @@ internal sealed class CommandApplication {
                 }
             };
         try {
-            ArchiveFile.ReturnCode result = archive.ProcessAddQueue((_, _, phase, _) => {
+            ReturnCode result = archive.ProcessAddQueue((_, _, phase, _) => {
                 if (phase == 0) {
                     if (Volatile.Read(ref stop) != 0) {
                         return true;
@@ -204,14 +200,14 @@ internal sealed class CommandApplication {
     private int Compare(Arguments args) {
         args.Require(2, int.MaxValue);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         Dictionary<Guid, string>? paths = Paths(archive);
-        Dictionary<string, VirtualFile>? byPath = archive.Files.ToDictionary(file => paths[file.FileID], file => file, StringComparer.Ordinal);
-        string[] inputs = args.Positionals.Skip(1).Select(Path.GetFullPath).Where(path => !FileSystemTools.IsLink(new FileInfo(path))).ToArray();
+        Dictionary<string, VFile>? byPath = archive.Files.ToDictionary(file => paths[file.FileID], file => file, StringComparer.Ordinal);
+        string[] inputs = args.Positionals.Skip(1).Select(Path.GetFullPath).Where(path => !IsLink(new FileInfo(path))).ToArray();
         string[] roots = inputs.Select(path => Path.GetFileName(Path.TrimEndingDirectorySeparator(path))).Distinct(StringComparer.Ordinal).ToArray();
-        VirtualFile[] selected = byPath.Where(pair => roots.Any(root => pair.Key == root || pair.Key.StartsWith(root + "/", StringComparison.Ordinal))).Select(pair => pair.Value).Where(file => !file.IsDirectory).ToArray();
+        VFile[] selected = byPath.Where(pair => roots.Any(root => pair.Key == root || pair.Key.StartsWith(root + "/", StringComparison.Ordinal))).Select(pair => pair.Value).Where(file => !file.IsDirectory).ToArray();
         long totalBytes = 0;
-        foreach (VirtualFile file in selected) {
+        foreach (VFile file in selected) {
             totalBytes = checked(totalBytes + (long)file.SizeOriginal);
             }
 
@@ -249,7 +245,7 @@ internal sealed class CommandApplication {
         return 0;
         }
 
-    private static void CheckInputs(ArchiveFile archive, string[] inputs, Guid parentDirectory = default) {
+    private static void CheckInputs(Archive archive, string[] inputs, Guid parentDirectory = default) {
         HashSet<string> rootNames = new HashSet<string>(StringComparer.Ordinal);
         HashSet<string>? storedNames = archive.Files.Where(file => file.OwnerID == (parentDirectory == Guid.Empty ? archive.RootDirectoryId : parentDirectory)).Select(file => file.Name).ToHashSet(StringComparer.Ordinal);
         foreach (string path in inputs) {
@@ -290,8 +286,8 @@ internal sealed class CommandApplication {
         }
 
     private static void CompareDirectory(
-        ArchiveFile archive,
-        Dictionary<string, VirtualFile> byPath,
+        Archive archive,
+        Dictionary<string, VFile> byPath,
         HashSet<string> expected,
         string source,
         string rootName,
@@ -303,7 +299,7 @@ internal sealed class CommandApplication {
         pending.Push(source);
         while (pending.Count > 0) {
             string directory = pending.Pop();
-            if (FileSystemTools.IsLink(new DirectoryInfo(directory))) {
+            if (IsLink(new DirectoryInfo(directory))) {
                 continue;
                 }
 
@@ -315,7 +311,7 @@ internal sealed class CommandApplication {
                 }
 
             foreach (string file in Directory.EnumerateFiles(directory)) {
-                if (FileSystemTools.IsLink(new FileInfo(file))) {
+                if (IsLink(new FileInfo(file))) {
                     continue;
                     }
 
@@ -328,14 +324,14 @@ internal sealed class CommandApplication {
         }
 
     private static void CompareFile(
-        ArchiveFile archive,
-        Dictionary<string, VirtualFile> byPath,
+        Archive archive,
+        Dictionary<string, VFile> byPath,
         HashSet<string> expected,
         string sourcePath,
         string storedPath,
         ProgressDisplay progress
         ) {
-        VirtualFile entry = ExpectEntry(byPath, expected, storedPath, false);
+        VFile entry = ExpectEntry(byPath, expected, storedPath, false);
         using FileStream source = DiskFile.OpenRead(sourcePath);
         using Stream stored = archive.OpenRead(entry.FileID);
         if ((ulong)source.Length != entry.SizeOriginal || stored.Length != source.Length) {
@@ -370,12 +366,12 @@ internal sealed class CommandApplication {
         progress.CompleteFile();
         }
 
-    private static VirtualFile ExpectEntry(Dictionary<string, VirtualFile> byPath, HashSet<string> expected, string path, bool directory) {
+    private static VFile ExpectEntry(Dictionary<string, VFile> byPath, HashSet<string> expected, string path, bool directory) {
         if (!expected.Add(path)) {
             throw new IOException($"Duplicate source path: {path}");
             }
 
-        if (!byPath.TryGetValue(path, out VirtualFile? file)) {
+        if (!byPath.TryGetValue(path, out VFile? file)) {
             throw new FileNotFoundException($"Archive is missing {path}");
             }
 
@@ -389,14 +385,14 @@ internal sealed class CommandApplication {
     private int List(Arguments args) {
         args.Require(1, 2);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         Dictionary<Guid, string>? paths = Paths(archive);
         Guid parentId = archive.RootDirectoryId;
         string selectedPath = "";
         if (args.Positionals.Count == 2) {
             string requested = ArchivePath(args.Positionals[1]).Trim('/');
             if (requested is not ("" or ".") && requested != parentId.ToString()) {
-                VirtualFile folder = Resolve(archive, requested);
+                VFile folder = Resolve(archive, requested);
                 if (!folder.IsDirectory) {
                     throw new ArgumentException($"'{requested}' is not an archive directory.");
                     }
@@ -407,7 +403,7 @@ internal sealed class CommandApplication {
             }
 
         bool recursive = args.Has("recursive");
-        IEnumerable<VirtualFile>? selected = archive.Files.Where(file => recursive ? selectedPath.Length == 0 || paths[file.FileID].StartsWith(selectedPath + "/", StringComparison.Ordinal) : file.OwnerID == parentId);
+        IEnumerable<VFile>? selected = archive.Files.Where(file => recursive ? selectedPath.Length == 0 || paths[file.FileID].StartsWith(selectedPath + "/", StringComparison.Ordinal) : file.OwnerID == parentId);
         return PrintEntries(
             archive,
             paths,
@@ -426,22 +422,22 @@ internal sealed class CommandApplication {
             }
 
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         Dictionary<Guid, string>? paths = Paths(archive);
-        IEnumerable<VirtualFile>? selected = archive.Files.Where(file => file.Name.Contains(text, StringComparison.OrdinalIgnoreCase));
+        IEnumerable<VFile>? selected = archive.Files.Where(file => file.Name.Contains(text, StringComparison.OrdinalIgnoreCase));
         return PrintEntries(archive, paths, selected, recursive: true, ids: args.Has("ids"), countNoun: "matches");
         }
 
     private static int PrintEntries(
-        ArchiveFile archive,
+        Archive archive,
         Dictionary<Guid, string> paths,
-        IEnumerable<VirtualFile> selected,
+        IEnumerable<VFile> selected,
         bool recursive,
         bool ids,
         string? heading = null,
         string countNoun = "entries"
         ) {
-        (VirtualFile File, string Name, string? ParentPath)[]? entries = selected.OrderBy(file => paths[file.FileID], StringComparer.Ordinal).Select(file => (File: file, Name: ListDisplay.DisplayPath(file.Name), ParentPath: recursive ? PathCompression.CompressPath(paths[file.FileID]) : null)).ToArray();
+        (VFile File, string Name, string? ParentPath)[]? entries = selected.OrderBy(file => paths[file.FileID], StringComparer.Ordinal).Select(file => (File: file, Name: ListDisplay.DisplayPath(file.Name), ParentPath: recursive ? PathCompression.CompressPath(paths[file.FileID]) : null)).ToArray();
         int nameWidth = Math.Max(20, entries.Select(entry => entry.Name.Length).DefaultIfEmpty(0).Max());
         int byteWidth = Math.Max(
             14,
@@ -452,7 +448,7 @@ internal sealed class CommandApplication {
             Console.WriteLine(ListDisplay.DisplayPath(heading));
             }
 
-        foreach ((VirtualFile? file, string? name, string? parentPath) in entries) {
+        foreach ((VFile? file, string? name, string? parentPath) in entries) {
             string row = ListDisplay.Row(
                 file.IsDirectory,
                 name,
@@ -474,7 +470,7 @@ internal sealed class CommandApplication {
     private int Info(Arguments args) {
         args.Require(1, 1);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         ArchiveInfo info = archive.GetArchiveInfo();
         Console.WriteLine($"Archive:       {info.Path}");
         Console.WriteLine($"ID:            {info.ArchiveGuid}");
@@ -492,7 +488,7 @@ internal sealed class CommandApplication {
     private int Verify(Arguments args) {
         args.Require(1, 1);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         Console.WriteLine($"Verifying {archive.GetArchiveInfo().ChunkCount:N0} chunks...");
         long totalBytes = archive.Files.Sum(file => (long)file.ChunkCount) * archive.ChunkSize;
         if (archive.CompressionLayout == ArchiveCompressionLayout.Continuous) {
@@ -503,20 +499,20 @@ internal sealed class CommandApplication {
         archive.Options.ProgressReportFrequency = 1000;
         lease.OnProgress((_, report) => progress.AdvanceBytes(report.BytesComplete));
         Stopwatch? timer = Stopwatch.StartNew();
-        ArchiveFile.ReturnCode result = archive.VerifyArchive();
-        if (result == ArchiveFile.ReturnCode.Success) {
+        ReturnCode result = archive.VerifyArchive();
+        if (result == ReturnCode.Success) {
             progress.Finish();
             }
 
-        Console.WriteLine($"{(result == ArchiveFile.ReturnCode.Success ? "PASS" : "FAIL")} " + $"({result}) in {timer.Elapsed}.");
-        return result == ArchiveFile.ReturnCode.Success ? 0 : 2;
+        Console.WriteLine($"{(result == ReturnCode.Success ? "PASS" : "FAIL")} " + $"({result}) in {timer.Elapsed}.");
+        return result == ReturnCode.Success ? 0 : 2;
         }
 
     private int Extract(Arguments args) {
         args.Require(3, 3);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
-        VirtualFile file = Resolve(archive, args.Positionals[1]);
+        Archive archive = lease.Archive;
+        VFile file = Resolve(archive, args.Positionals[1]);
         string destination = Path.GetFullPath(args.Positionals[2]);
         bool overwrite = args.Has("overwrite");
         if (file.IsDirectory) {
@@ -534,8 +530,8 @@ internal sealed class CommandApplication {
     private int Range(Arguments args) {
         args.Require(5, 5);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
-        VirtualFile file = Resolve(archive, args.Positionals[1]);
+        Archive archive = lease.Archive;
+        VFile file = Resolve(archive, args.Positionals[1]);
         if (file.IsDirectory) {
             throw new ArgumentException("Range reads require a file entry.");
             }
@@ -562,8 +558,8 @@ internal sealed class CommandApplication {
     private int Delete(Arguments args) {
         args.Require(2, 2);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
-        VirtualFile file = Resolve(archive, args.Positionals[1]);
+        Archive archive = lease.Archive;
+        VFile file = Resolve(archive, args.Positionals[1]);
         RequireSuccess(archive.DeleteFileFromArchive(file.FileID), "delete");
         Console.WriteLine($"Deleted {file.Name}. Run compact to reclaim trailing space.");
         return 0;
@@ -572,7 +568,7 @@ internal sealed class CommandApplication {
     private int Compact(Arguments args) {
         args.Require(1, 1);
         using ArchiveLease lease = Open(args);
-        ArchiveFile archive = lease.Archive;
+        Archive archive = lease.Archive;
         long before = new FileInfo(archive.ArchivePath!).Length;
         Stopwatch? timer = Stopwatch.StartNew();
         RequireSuccess(archive.CompactArchive(), "compact");
@@ -586,7 +582,7 @@ internal sealed class CommandApplication {
             return new ArchiveLease(_activeArchive, ownsArchive: false);
             }
 
-        ArchiveFile archive = new ArchiveFile();
+        Archive archive = new Archive();
         try {
             archive.Open(Path.GetFullPath(args.Positionals[0]), Password(args));
             return new ArchiveLease(archive, ownsArchive: true);
@@ -614,7 +610,7 @@ internal sealed class CommandApplication {
         return OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path;
         }
 
-    internal static VirtualFile Resolve(ArchiveFile archive, string nameOrId) {
+    internal static VFile Resolve(Archive archive, string nameOrId) {
         if (Guid.TryParse(nameOrId, out Guid id) && archive.GetFile(id) is { } byId) {
             return byId;
             }
@@ -624,16 +620,16 @@ internal sealed class CommandApplication {
         return archive.Files.FirstOrDefault(file => paths[file.FileID] == path) ?? throw new FileNotFoundException($"No archive entry named '{nameOrId}'. Run list to see paths, or list --ids for IDs.");
         }
 
-    internal static Dictionary<Guid, string> Paths(ArchiveFile archive) {
-        Dictionary<Guid, VirtualFile>? files = archive.Files.ToDictionary(file => file.FileID);
+    internal static Dictionary<Guid, string> Paths(Archive archive) {
+        Dictionary<Guid, VFile>? files = archive.Files.ToDictionary(file => file.FileID);
         Dictionary<Guid, string> paths = new Dictionary<Guid, string>();
-        foreach (VirtualFile file in files.Values) {
+        foreach (VFile file in files.Values) {
             if (paths.ContainsKey(file.FileID)) {
                 continue;
                 }
 
-            Stack<VirtualFile> chain = new Stack<VirtualFile>();
-            VirtualFile current = file;
+            Stack<VFile> chain = new Stack<VFile>();
+            VFile current = file;
             while (!paths.ContainsKey(current.FileID)) {
                 chain.Push(current);
                 if (current.OwnerID == archive.RootDirectoryId) {
@@ -645,7 +641,7 @@ internal sealed class CommandApplication {
 
             string parentPath = paths.GetValueOrDefault(current.FileID, "");
             while (chain.Count > 0) {
-                VirtualFile part = chain.Pop();
+                VFile part = chain.Pop();
                 parentPath = parentPath.Length == 0 ? part.Name : parentPath + "/" + part.Name;
                 paths[part.FileID] = parentPath;
                 }
@@ -654,7 +650,7 @@ internal sealed class CommandApplication {
         return paths;
         }
 
-    private static void AttachProgress(ArchiveFile archive) {
+    private static void AttachProgress(Archive archive) {
         archive.Options.ProgressReportFrequency = 1024;
         string? lastName = null;
         long lastBytes = 0;
@@ -720,8 +716,8 @@ internal sealed class CommandApplication {
         return $"{amount} ({bytes:N0} bytes)";
         }
 
-    private static void RequireSuccess(ArchiveFile.ReturnCode result, string operation) {
-        if (result != ArchiveFile.ReturnCode.Success) {
+    private static void RequireSuccess(ReturnCode result, string operation) {
+        if (result != ReturnCode.Success) {
             throw new IOException($"{operation} failed: {result}");
             }
         }
