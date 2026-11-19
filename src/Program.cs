@@ -2,6 +2,7 @@ using static MNX.Tools.FileSystem;
 using static MNX.Archive;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Enumeration;
 using System.Text.RegularExpressions;
 using MNX;
 using Mash.UI.MNXFile.Tools;
@@ -19,13 +20,17 @@ internal sealed class CommandApplication {
         }
 
     public int Run(string[] args) {
-        if (args.Length == 0 || args[0] is "help" or "--help" or "-h") {
+        if (args.Length == 0 || args[0] is "--help" or "-h") {
             Usage();
-            return args.Length == 0 ? 1 : 0;
+            return args.Length == 1 ? 0 : 1;
             }
 
         try {
-            return args[0].ToLowerInvariant() switch {
+            string command = args[0];
+            if (!command.StartsWith("--", StringComparison.Ordinal)) {
+                throw new ArgumentException("Commands require the -- prefix. Run 'mnx --help' for usage.");
+                }
+            return command.Substring(2).ToLowerInvariant() switch {
                 "create" => Create(Parse(args, "compression", "level", "layout", "chunk-size", "password-env")),
                 "add" => Add(Parse(args, "password-env")),
                 "resume" => Resume(Parse(args, "password-env")),
@@ -34,11 +39,11 @@ internal sealed class CommandApplication {
                 "search" => Search(Parse(args, "password-env", "ids")),
                 "info" => Info(Parse(args, "password-env")),
                 "verify" => Verify(Parse(args, "password-env")),
-                "extract" => Extract(Parse(args, "password-env", "overwrite")),
+                "extract" => Extract(Parse(args, "password-env", "overwrite", "extlist")),
                 "range" => Range(Parse(args, "password-env", "overwrite")),
                 "delete" => Delete(Parse(args, "password-env")),
                 "compact" => Compact(Parse(args, "password-env")),
-                _ => throw new ArgumentException($"Unknown command '{args[0]}'. Run 'help' for usage.")};
+                _ => throw new ArgumentException($"Unknown command '{args[0]}'. Run 'mnx --help' for usage.")};
             }
         catch (Exception error) {
             Console.Error.WriteLine($"error: {error.Message}");
@@ -509,9 +514,18 @@ internal sealed class CommandApplication {
         }
 
     private int Extract(Arguments args) {
-        args.Require(3, 3);
+        string? selection = args.Get("extlist");
+        int argumentCount = selection is null ? 3 : 2;
+        args.Require(argumentCount, argumentCount);
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
+        if (selection is not null) {
+            return ExtractList(archive, selection, args.Positionals[1], args.Has("overwrite"));
+            }
+        if (args.Positionals[1].Contains('*')) {
+            string wildcard = ExtractionList.Format(new[] { args.Positionals[1] });
+            return ExtractList(archive, wildcard, args.Positionals[2], args.Has("overwrite"));
+            }
         VFile file = Resolve(archive, args.Positionals[1]);
         string destination = Path.GetFullPath(args.Positionals[2]);
         bool overwrite = args.Has("overwrite");
@@ -524,6 +538,83 @@ internal sealed class CommandApplication {
             }
 
         Console.WriteLine($"Extracted {file.Name} to {destination}.");
+        return 0;
+        }
+
+    private static int ExtractList(Archive archive, string selection, string outputDirectory, bool overwrite) {
+        Dictionary<Guid, string> paths = Paths(archive);
+        Dictionary<Guid, VFile> files = archive.Files.ToDictionary(file => file.FileID);
+        Dictionary<string, VFile> byPath = files.Values.ToDictionary(file => paths[file.FileID], StringComparer.Ordinal);
+        HashSet<Guid> selected = new HashSet<Guid>();
+        List<VFile> entries = new List<VFile>();
+        // Resolve the complete selection before any output is created.
+        foreach (string name in ExtractionList.Parse(selection)) {
+            string selectedPath = ArchivePath(name).Trim('/');
+            if (selectedPath.Contains('*')) {
+                int separator = selectedPath.LastIndexOf('/');
+                string folder = separator < 0 ? "" : selectedPath.Substring(0, separator);
+                string pattern = selectedPath.Substring(separator + 1);
+                if (folder.Contains('*')) {
+                    throw new ArgumentException("Use * in the final path component, such as folder/* or folder/*.png.");
+                    }
+                int matches = 0;
+                foreach (VFile candidate in files.Values) {
+                    string parentPath = paths.GetValueOrDefault(candidate.OwnerID, "");
+                    if (parentPath == folder && FileSystemName.MatchesSimpleExpression(pattern, candidate.Name, ignoreCase: false)) {
+                        matches++;
+                        if (selected.Add(candidate.FileID)) {
+                            entries.Add(candidate);
+                            }
+                        }
+                    }
+                if (matches == 0) {
+                    throw new FileNotFoundException("No archive entries match '" + name + "'.");
+                    }
+                continue;
+                }
+            VFile? entry;
+            if (Guid.TryParse(name, out Guid id)) {
+                files.TryGetValue(id, out entry);
+                }
+            else {
+                byPath.TryGetValue(selectedPath, out entry);
+                }
+            if (entry is null) {
+                throw new FileNotFoundException("No archive entry named '" + name + "'.");
+                }
+            if (selected.Add(entry.FileID)) {
+                entries.Add(entry);
+                }
+            }
+        string destination = Path.GetFullPath(outputDirectory);
+        string prefix = Path.TrimEndingDirectorySeparator(destination) + Path.DirectorySeparatorChar;
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (VFile entry in entries) {
+            VFile ancestor = entry;
+            bool includedByParent = false;
+            while (files.TryGetValue(ancestor.OwnerID, out VFile? parent)) {
+                if (selected.Contains(parent.FileID)) {
+                    includedByParent = true;
+                    break;
+                    }
+                ancestor = parent;
+                }
+            if (includedByParent) {
+                continue;
+                }
+            string output = Path.GetFullPath(Path.Combine(destination, paths[entry.FileID].Replace('/', Path.DirectorySeparatorChar)));
+            if (!output.StartsWith(prefix, comparison)) {
+                throw new InvalidDataException("An extraction path leaves the destination directory.");
+                }
+            if (entry.IsDirectory) {
+                RequireSuccess(archive.ExtractDirectory(entry.FileID, new DirectoryInfo(output), overwrite), "extract");
+                }
+            else {
+                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                RequireSuccess(archive.ExtractFile(entry.FileID, new FileInfo(output), overwrite), "extract");
+                }
+            }
+        Console.WriteLine($"Extracted {entries.Count} selected entries to {destination}.");
         return 0;
         }
 
@@ -617,7 +708,7 @@ internal sealed class CommandApplication {
 
         string path = ArchivePath(nameOrId).Trim('/');
         Dictionary<Guid, string>? paths = Paths(archive);
-        return archive.Files.FirstOrDefault(file => paths[file.FileID] == path) ?? throw new FileNotFoundException($"No archive entry named '{nameOrId}'. Run list to see paths, or list --ids for IDs.");
+        return archive.Files.FirstOrDefault(file => paths[file.FileID] == path) ?? throw new FileNotFoundException($"No archive entry named '{nameOrId}'. Use --list (list inside mnxi) to see paths; add --ids for IDs.");
         }
 
     internal static Dictionary<Guid, string> Paths(Archive archive) {
@@ -733,33 +824,46 @@ internal sealed class CommandApplication {
             if (!afterDoubleDash && value == "--") {
                 afterDoubleDash = true;
                 }
-            else if (!afterDoubleDash && value == "-r") {
-                if (!permitted.Contains("recursive")) {
-                    throw new ArgumentException("Unknown option -r.");
+            else if (!afterDoubleDash && (value.StartsWith("--", StringComparison.Ordinal) || value == "-r"
+                || value == "-L" || value.StartsWith("-L=", StringComparison.Ordinal))) {
+                string option;
+                if (value == "-r") {
+                    option = "recursive";
                     }
-
-                if (!switches.Add("recursive")) {
-                    throw new ArgumentException("Duplicate option -r.");
+                else if (value.StartsWith("-L", StringComparison.Ordinal)) {
+                    option = "extlist" + value.Substring(2);
                     }
-                }
-            else if (!afterDoubleDash && value.StartsWith("--", StringComparison.Ordinal)) {
-                string option = value[2..];
+                else {
+                    option = value.Substring(2);
+                    }
+                int separator = option.IndexOf('=');
+                string? inlineValue = null;
+                if (separator >= 0) {
+                    inlineValue = option.Substring(separator + 1);
+                    option = option.Substring(0, separator);
+                    }
                 if (!permitted.Contains(option)) {
                     throw new ArgumentException($"Unknown option {value}.");
                     }
 
                 if (option is "overwrite" or "ids" or "recursive" or "encrypt") {
+                    if (inlineValue is not null) {
+                        throw new ArgumentException("Option " + value + " does not take a value.");
+                        }
                     if (!switches.Add(option)) {
                         throw new ArgumentException($"Duplicate option {value}.");
                         }
                     }
                 else {
-                    if (values.ContainsKey(option) || i + 1 == args.Length) {
+                    if (values.ContainsKey(option) || (inlineValue is null && i + 1 == args.Length)) {
                         throw new ArgumentException($"Option {value} needs one value and may appear only once.");
                         }
 
-                    values.Add(option, args[++i]);
+                    values.Add(option, inlineValue ?? args[++i]);
                     }
+                }
+            else if (!afterDoubleDash && value.StartsWith("-", StringComparison.Ordinal)) {
+                throw new ArgumentException("Unknown option " + value + ". Full-name options require --; use -- before a filename beginning with '-'.");
                 }
             else {
                 positionals.Add(value);
@@ -770,29 +874,28 @@ internal sealed class CommandApplication {
         }
 
     private static void Usage() {
-        Console.WriteLine("mnx - MNX archive CLI (file contents use bounded memory)");
-        Console.WriteLine("Usage: mnx COMMAND ARCHIVE [OPTIONS]");
-        Console.WriteLine("  -i | -interactive | --i | --interactive | /i [ARCHIVE]  Start mnxi");
-        Console.WriteLine("  create ARCHIVE [--compression none|brotli|snappy|lz4] [--level 1..9] [--layout continuous|chunked] [--chunk-size 32768|4096]");
-        Console.WriteLine("    New archives use 32768-byte chunks by default; 4096 selects smaller chunks.");
-        Console.WriteLine("    Brotli uses level 1..9; Snappy and LZ4 use level 0. LZ4 requires continuous layout.");
-        Console.WriteLine("  add ARCHIVE PATH [PATH ...]          Add files or directory trees");
-        Console.WriteLine("  resume QUEUE [ARCHIVE]                Continue saved work; Ctrl+C keeps completed files and updates the queue");
-        Console.WriteLine("  compare ARCHIVE PATH [PATH ...]      Compare archived bytes to real sources");
-        Console.WriteLine("  list ARCHIVE [PATH] [-r] [--ids]       List directory entries; -r includes descendants and a path column");
-        Console.WriteLine("    PATH selects a folder inside the archive. --recursive is an alias for -r.");
-        Console.WriteLine("  search ARCHIVE TEXT [--ids]            Case-insensitive substring search of file/folder names");
-        Console.WriteLine("  info ARCHIVE                          Show format and space usage");
-        Console.WriteLine("  verify ARCHIVE                        Read and check every occupied chunk");
-        Console.WriteLine("  extract ARCHIVE PATH-OR-ID DEST [--overwrite]");
-        Console.WriteLine("  range ARCHIVE PATH-OR-ID OFFSET LENGTH DEST [--overwrite]");
-        Console.WriteLine("  delete ARCHIVE PATH-OR-ID");
-        Console.WriteLine("  compact ARCHIVE                       Fill holes and truncate the tail");
+        Console.WriteLine("Usage: mnx --COMMAND [ARGUMENTS] [OPTIONS]");
         Console.WriteLine();
-        Console.WriteLine("Every archive command accepts --password-env VARIABLE for encrypted archives.");
-        Console.WriteLine("SIZE accepts bytes, decimal GB, or binary GiB/MiB (32GiB, 500MiB, 4GB).");
-        Console.WriteLine("Snappy and LZ4 have fixed level 0; Brotli accepts levels 1-9.");
-        Console.WriteLine("Run 'mnx help', or 'dotnet run --project src/MNXFile.Cli.csproj -- help' from the project root.");
+        Console.WriteLine("Commands");
+        HelpText.Row("", "--create ARCHIVE", "Create an archive with the options below.");
+        HelpText.Row("", "--add ARCHIVE PATH [PATH ...]", "Add files or directory trees.");
+        HelpText.Row("", "--resume QUEUE [ARCHIVE]", "Resume saved work; Ctrl+C saves remaining work.");
+        HelpText.Row("", "--compare ARCHIVE PATH [PATH ...]", "Compare archived bytes with their sources.");
+        HelpText.Row("", "--list ARCHIVE [PATH]", "List the root or a folder inside the archive.");
+        HelpText.Row("", "--search ARCHIVE TEXT", "Search file and folder names, ignoring case.");
+        HelpText.Row("", "--info ARCHIVE", "Show archive format and space usage.");
+        HelpText.Row("", "--verify ARCHIVE", "Read and check every occupied chunk.");
+        HelpText.Row("", "--extract ARCHIVE PATH DEST", "Extract an entry to a file or directory.");
+        HelpText.Row("", "--extract ARCHIVE DEST --extlist=\"PATHS\"", "Extract several entries, keeping their archive paths.");
+        HelpText.Row("", "--range ARCHIVE PATH OFFSET LENGTH DEST", "Extract a byte range.");
+        HelpText.Row("", "--delete ARCHIVE PATH", "Delete an entry from the archive.");
+        HelpText.Row("", "--compact ARCHIVE", "Fill holes and truncate the archive tail.");
+        HelpText.Row("-i", "--interactive [ARCHIVE]", "Start mnxi beside this executable.");
+        HelpText.Row("-h", "--help", "Display this help.");
+        HelpText.Row("-V", "--version", "Display both program and MNXFile library version");
+        HelpText.ArchiveOptions(interactive: false);
+        Console.WriteLine("PATH inside an archive may also be an entry ID. Quote paths containing spaces.");
+        Console.WriteLine("OFFSET and LENGTH accept bytes, decimal GB or binary GiB/MiB (500MiB, 4GB).");
         }
 
     internal sealed record Arguments(List<string> Positionals, Dictionary<string, string> Values, HashSet<string> Switches) {
@@ -800,7 +903,7 @@ internal sealed class CommandApplication {
         public bool Has(string name) => Switches.Contains(name);
         public void Require(int minimum, int maximum) {
             if (Positionals.Count < minimum || Positionals.Count > maximum) {
-                throw new ArgumentException("Wrong number of arguments. Run 'help' for usage.");
+                throw new ArgumentException("Wrong number of arguments. Run --help for usage, or help inside mnxi.");
                 }
             }
         }

@@ -6,8 +6,8 @@ namespace Mash.UI.MNXFile.CLI;
 internal static class InteractiveProgram {
     private static int Main(string[] args) {
         ConsoleText.Configure();
-        if (args.Length == 1 && args[0] == "--version") {
-            return VersionDisplay.Print("mnxi");
+        if (args.Length > 0 && VersionDisplay.IsCommand(args[0])) {
+            return VersionDisplay.Run(args, "mnxi");
             }
 
         using InteractiveSession session = new InteractiveSession();
@@ -19,7 +19,7 @@ internal static class InteractiveProgram {
 internal sealed class InteractiveSession : IDisposable {
     internal static readonly string[] CommandNames = {
         "help", "open", "create", "close", "pwd", "cd", "list", "search", "info",
-        "add", "extract", "delete", "compact", "verify", "quit"
+        "add", "extract", "delete", "compact", "verify", "version", "quit"
         };
     private Archive? _archive;
     private Guid _directory;
@@ -27,7 +27,7 @@ internal sealed class InteractiveSession : IDisposable {
     private readonly LineEditor _editor = new LineEditor();
 
     public int Run(string[] args) {
-        if (args.Length > 0 && args[0] is "--help" or "-h" or "help") {
+        if (args.Length > 0 && args[0] is "--help" or "-h") {
             Help();
             return args.Length == 1 ? 0 : 1;
             }
@@ -124,11 +124,21 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private void Execute(string[] command) {
+        if (VersionDisplay.IsCommand(command[0])) {
+            VersionDisplay.Run(command, "mnxi");
+            return;
+            }
         string name = command[0].ToLowerInvariant();
         switch (name) {
             case "help":
+            case "--help":
+            case "-h":
                 RequireCount(command, 1, "help");
                 Help();
+                return;
+            case "version":
+                RequireCount(command, 1, "version");
+                VersionDisplay.Print("mnxi");
                 return;
             case "open":
                 Open(command);
@@ -157,13 +167,13 @@ internal sealed class InteractiveSession : IDisposable {
             }
 
         Archive archive = RequireArchive();
-        List<string> arguments = new List<string> { name, archive.ArchivePath! };
+        List<string> arguments = new List<string> { "--" + name, archive.ArchivePath! };
         arguments.AddRange(command.Skip(1));
         if (name == "list") {
             CommandApplication.Arguments parsed = CommandApplication.Parse(command, "ids", "recursive");
             parsed.Require(0, 1);
             string path = parsed.Positionals.Count == 0 ? CurrentPath() : ResolvePath(parsed.Positionals[0]);
-            arguments = new List<string> { "list", archive.ArchivePath!, path };
+            arguments = new List<string> { "--list", archive.ArchivePath!, path };
             if (parsed.Has("ids")) {
                 arguments.Add("--ids");
                 }
@@ -172,7 +182,30 @@ internal sealed class InteractiveSession : IDisposable {
                 arguments.Add("--recursive");
                 }
             }
-        else if (name is "extract" or "delete") {
+        else if (name == "extract") {
+            CommandApplication.Arguments parsed = CommandApplication.Parse(command, "overwrite", "extlist");
+            string? selection = parsed.Get("extlist");
+            int count = selection is null ? 2 : 1;
+            parsed.Require(count, count);
+            arguments = new List<string> { "--extract", archive.ArchivePath! };
+            if (selection is null) {
+                arguments.Add(ResolvePath(parsed.Positionals[0]));
+                arguments.Add(parsed.Positionals[1]);
+                }
+            else {
+                List<string> paths = new List<string>();
+                foreach (string path in ExtractionList.Parse(selection)) {
+                    paths.Add(ResolvePath(path));
+                    }
+                arguments.Add(parsed.Positionals[0]);
+                arguments.Add("--extlist");
+                arguments.Add(ExtractionList.Format(paths));
+                }
+            if (parsed.Has("overwrite")) {
+                arguments.Add("--overwrite");
+                }
+            }
+        else if (name == "delete") {
             if (command.Length < 2) {
                 throw new ArgumentException($"Usage: {name} ARCHIVE-PATH" + (name == "extract" ? " DEST [--overwrite]" : ""));
                 }
@@ -352,20 +385,30 @@ internal sealed class InteractiveSession : IDisposable {
 
     private static void Help() {
         Console.WriteLine("Usage: mnxi [ARCHIVE] [--password-env VARIABLE]");
-        Console.WriteLine("Commands:");
-        Console.WriteLine("  help                                Show commands");
-        Console.WriteLine("  open ARCHIVE [--password-env VARIABLE]");
-        Console.WriteLine("  create ARCHIVE [--encrypt | --password-env VARIABLE]");
-        Console.WriteLine("    [--compression none|brotli|snappy|lz4] [--level N] [--layout continuous|chunked] [--chunk-size N]");
-        Console.WriteLine("  close                               Close the current archive");
-        Console.WriteLine("  pwd | cd ARCHIVE-DIRECTORY           Show or change the archive directory");
-        Console.WriteLine("  list [ARCHIVE-DIRECTORY] [-r] [--ids]");
-        Console.WriteLine("  search TEXT [--ids]                  Search names across the archive");
-        Console.WriteLine("  info | verify | compact");
-        Console.WriteLine("  add DISK-PATH [DISK-PATH ...]        Add into the current archive directory");
-        Console.WriteLine("  extract ARCHIVE-PATH DEST [--overwrite]");
-        Console.WriteLine("  delete ARCHIVE-PATH");
-        Console.WriteLine("  quit                                Close the archive and exit");
+        Console.WriteLine();
+        Console.WriteLine("Commands");
+        HelpText.Row("", "open ARCHIVE", "Open an archive.");
+        HelpText.Row("", "create ARCHIVE", "Create and open an archive.");
+        HelpText.Row("", "close", "Close the current archive.");
+        HelpText.Row("", "pwd", "Show the current archive directory.");
+        HelpText.Row("", "cd ARCHIVE-DIRECTORY", "Change the current archive directory.");
+        HelpText.Row("", "list [ARCHIVE-DIRECTORY]", "List the current or specified directory.");
+        HelpText.Row("", "search TEXT", "Search names across the archive, ignoring case.");
+        HelpText.Row("", "info", "Show archive format and space usage.");
+        HelpText.Row("", "verify", "Read and check every occupied chunk.");
+        HelpText.Row("", "compact", "Fill holes and truncate the archive tail.");
+        HelpText.Row("", "add DISK-PATH [DISK-PATH ...]", "Add into the current archive directory.");
+        HelpText.Row("", "extract ARCHIVE-PATH DEST", "Extract an entry to a file or directory.");
+        HelpText.Row("", "extract DEST --extlist=\"PATHS\"", "Extract several entries, keeping their archive paths.");
+        HelpText.Row("", "delete ARCHIVE-PATH", "Delete an entry.");
+        HelpText.Row("", "help", "Display this help.");
+        HelpText.Row("", "version", "Display both program and MNXFile library version");
+        HelpText.Row("", "quit, exit", "Close the archive and exit.");
+        Console.WriteLine();
+        Console.WriteLine("Launch or session switches");
+        HelpText.Row("-h", "--help", "Display this help.");
+        HelpText.Row("-V", "--version", "Display both program and MNXFile library version");
+        HelpText.ArchiveOptions(interactive: true);
         Console.WriteLine("Quote paths containing spaces. / starts at the archive root; .. selects the parent.");
         Console.WriteLine("Disk paths are relative to the process working directory. Shell expressions stay literal.");
         Console.WriteLine("Up/Down recalls session history; Left/Right/Home/End edits; Tab completes commands and paths.");

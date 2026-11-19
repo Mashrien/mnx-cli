@@ -34,11 +34,11 @@ with tempfile.TemporaryDirectory(prefix="mnx-native-cli-") as folder:
                 raise AssertionError(f"{args!r}\n{result.stdout}\n{result.stderr}")
             return result.stdout
 
-        run("create", archive, "--compression", codec, "--level", "1" if codec == "brotli" else "0")
+        run("--create", archive, "--compression", codec, "--level", "1" if codec == "brotli" else "0")
         with archive.open("rb") as stream:
             assert stream.read(4) == b"MNX7", "new archive magic"
-        run("add", archive, *links, source)
-        listing = run("list", archive, "source")
+        run("--add", archive, *links, source)
+        listing = run("--list", archive, "source")
         assert listing.startswith("\n/source\n"), listing
         rows = listing.splitlines()[2:-1]
         pattern = re.compile(r"^ \[([DF])\]   (.*?)   (.{4})  ( B|KB|MB|GB|TB)  \[([C ][E ] )\]  \(( *\d+)\)  (\d{2}-\d{2}-\d{4})$")
@@ -53,25 +53,25 @@ with tempfile.TemporaryDirectory(prefix="mnx-native-cli-") as folder:
         assert len(by_name["second.bin"][6]) == 14
         assert by_name["second.bin"][5] == ("   " if codec == "none" else "CE ")
         assert by_name["empty"][5] == ("   " if codec == "none" else " E ")
-        with_ids = run("list", archive, "source", "--ids")
+        with_ids = run("--list", archive, "source", "--ids")
         assert re.search(r"\d{2}-\d{2}-\d{4}  [0-9a-f-]{36}$", with_ids, re.MULTILINE)
-        assert "32,768" in run("info", archive)
-        run("compare", archive, *links, source)
-        run("verify", archive)
+        assert "32,768" in run("--info", archive)
+        run("--compare", archive, *links, source)
+        run("--verify", archive)
         partial = work / f"{codec}-range.bin"
-        run("range", archive, "source/second.bin", "4090", "5000", partial)
+        run("--range", archive, "source/second.bin", "4090", "5000", partial)
         assert partial.read_bytes() == second[4090:9090]
         extracted = work / f"{codec}-extracted"
-        run("extract", archive, "source", extracted)
+        run("--extract", archive, "source", extracted)
         assert (extracted / "first.bin").read_bytes() == first
         assert (extracted / "second.bin").read_bytes() == second
         assert (extracted / "empty").is_dir()
         before = archive.stat().st_size
-        run("delete", archive, "source/first.bin")
-        run("compact", archive)
+        run("--delete", archive, "source/first.bin")
+        run("--compact", archive)
         assert archive.stat().st_size < before
-        run("verify", archive)
+        run("--verify", archive)
         surviving = work / f"{codec}-surviving.bin"
-        run("extract", archive, "source/second.bin", surviving)
+        run("--extract", archive, "source/second.bin", surviving)
         assert surviving.read_bytes() == second
         print(f"PASS: native CLI {codec}: add, list, info, compare, verify, range, extract, delete, compact")

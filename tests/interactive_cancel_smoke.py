@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='mnxi cancellation ') as directory:
     source = work / 'large.bin'
     with source.open('wb') as stream:
         stream.truncate(512 * 1024 * 1024)
-    subprocess.run([str(mnx), 'create', str(archive), '--compression', 'brotli', '--level', '9'], check=True, capture_output=True)
+    subprocess.run([str(mnx), '--create', str(archive), '--compression', 'brotli', '--level', '9'], check=True, capture_output=True)
     child = subprocess.Popen([str(mnxi), str(archive)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         child.stdin.write(f'add "{source}"\n'.encode())
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='mnxi cancellation ') as directory:
         assert child.returncode == 0, (output, error)
         assert b'Archive:' in output and b'PASS' in output, (output, error)
         assert b'Cancelled' in error or b'cancel' in error.lower(), (output, error)
-        result = subprocess.run([str(mnx), 'verify', str(archive)], capture_output=True, timeout=20)
+        result = subprocess.run([str(mnx), '--verify', str(archive)], capture_output=True, timeout=20)
         assert result.returncode == 0, (result.stdout, result.stderr)
         print('PASS: Ctrl-C cancels add work, preserves the archive and accepts subsequent session commands')
     finally:

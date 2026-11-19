@@ -13,7 +13,7 @@
   <ItemGroup>
     <!-- Match mnx's portable user-install library lookup. -->
     <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" Condition="$([MSBuild]::IsOSPlatform('Linux')) and '$(RuntimeIdentifier)' != 'win-x64'" />
-    <PackageReference Include="Mash.MNXFile.Client" Version="1.3.0-alpha.6" />
+    <PackageReference Include="Mash.MNXFile.Client" Version="1.3.0-alpha.7" />
     <Compile Include="../src/**/*.cs" Exclude="../src/obj/**;../src/bin/**;../src/EntryPoint.cs" LinkBase="Shared" />
   </ItemGroup>
 </Project>

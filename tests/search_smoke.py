@@ -32,20 +32,20 @@ with tempfile.TemporaryDirectory(prefix="mnx-search-") as folder:
         assert output.startswith("\n")
         return {row[32:52].strip() for row in output.splitlines() if row.startswith(" [")}
 
-    run("create", archive, "--compression", "snappy")
-    run("add", archive, source)
-    found = run("search", archive, "needle")
+    run("--create", archive, "--compression", "snappy")
+    run("--add", archive, source)
+    found = run("--search", archive, "needle")
     assert names(found) == {"NeEdLe.TXT"}
-    assert run("search", archive, "NEEDLE") == found
-    assert names(run("search", archive, ".TXT")) == {"NeEdLe.TXT", "CAFÉ.txt"}
-    assert names(run("search", archive, "cafÉ")) == {"CAFÉ.txt"}
-    assert names(run("search", archive, "onlyparent")) == {"OnlyParent"}, "names, not parent paths"
-    assert names(run("search", archive, "[1]")) == {"literal[1].bin"}, "literal substring, not regex"
-    assert run("search", archive, "no-such-name") == "\n0 matches.\n"
-    with_ids = run("search", archive, "needle", "--ids")
+    assert run("--search", archive, "NEEDLE") == found
+    assert names(run("--search", archive, ".TXT")) == {"NeEdLe.TXT", "CAFÉ.txt"}
+    assert names(run("--search", archive, "cafÉ")) == {"CAFÉ.txt"}
+    assert names(run("--search", archive, "onlyparent")) == {"OnlyParent"}, "names, not parent paths"
+    assert names(run("--search", archive, "[1]")) == {"literal[1].bin"}, "literal substring, not regex"
+    assert run("--search", archive, "no-such-name") == "\n0 matches.\n"
+    with_ids = run("--search", archive, "needle", "--ids")
     assert names(with_ids) == {"NeEdLe.TXT"} and with_ids.splitlines()[1].split()[-1].count("-") == 4
-    assert call("search", archive, "").returncode != 0
-    assert call("search", archive).returncode != 0
+    assert call("--search", archive, "").returncode != 0
+    assert call("--search", archive).returncode != 0
     # Damage a data chunk's magic; index-only operations must still work.
     with archive.open("r+b") as stream:
         header = stream.read(64)
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="mnx-search-") as folder:
         assert stream.read(4) == b"MNXC"
         stream.seek(offset)
         stream.write(b"!")
-    assert call("verify", archive).returncode != 0, "data corruption is detectable"
-    assert run("search", archive, "needle") == found, "search does not inspect data chunks"
+    assert call("--verify", archive).returncode != 0, "data corruption is detectable"
+    assert run("--search", archive, "needle") == found, "search does not inspect data chunks"
     print("PASS: always case-insensitive name search, Unicode, literal substrings, folders, no matches, IDs, invalid queries, front-index-only reads")
     print(found, end="")

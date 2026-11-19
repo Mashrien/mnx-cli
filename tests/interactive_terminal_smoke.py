@@ -18,8 +18,8 @@ with tempfile.TemporaryDirectory(prefix='mnxi terminal ') as directory:
     source = work / 'source café 猫'
     source.mkdir()
     (source / 'hello.txt').write_text('hello')
-    subprocess.run([str(mnx), 'create', str(archive)], check=True, capture_output=True)
-    subprocess.run([str(mnx), 'add', str(archive), str(source)], check=True, capture_output=True)
+    subprocess.run([str(mnx), '--create', str(archive)], check=True, capture_output=True)
+    subprocess.run([str(mnx), '--add', str(archive), str(source)], check=True, capture_output=True)
     master, slave = pty.openpty()
     environment = dict(os.environ, TERM='xterm-256color')
     child = subprocess.Popen([str(mnxi), str(archive)], stdin=slave, stdout=slave, stderr=slave,
@@ -52,22 +52,22 @@ with tempfile.TemporaryDirectory(prefix='mnxi terminal ') as directory:
     try:
         until('mnxi:/> ')
         send('he\t\n')
-        until('Commands:')
+        until('Commands')
         until('Ctrl-C cancels current work;')
         until('mnxi:/> ')
-        assert b'Commands:' in transcript
-        before = transcript.count(b'Commands:')
+        assert b'Commands' in transcript
+        before = transcript.count(b'Commands')
         send('\x1b[A\n')
-        until('Commands:')
+        until('Commands')
         until('Ctrl-C cancels current work;')
         until('mnxi:/> ')
-        assert transcript.count(b'Commands:') == before + 1, 'Up recalls help'
+        assert transcript.count(b'Commands') == before + 1, 'Up recalls help'
         # Home, Right and Delete replace the typo in hylp.
         send('hylp\x1b[H\x1b[C\x1b[3~e\n')
-        until('Commands:')
+        until('Commands')
         until('Ctrl-C cancels current work;')
         until('mnxi:/> ')
-        assert transcript.count(b'Commands:') == before + 2, 'editing forms help'
+        assert transcript.count(b'Commands') == before + 2, 'editing forms help'
         send('cd "/sou\t\n')
         until('mnxi:/source café 猫> ')
         # Ctrl-C clears unfinished input and leaves the session alive.

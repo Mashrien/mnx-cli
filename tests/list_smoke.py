@@ -36,20 +36,20 @@ with tempfile.TemporaryDirectory(prefix="mnx-list-") as folder:
         start = 32 if recursive else 7
         return {line[start:start + 20].strip() for line in rows(output)}
 
-    run("create", archive, "--compression", "snappy")
-    run("add", archive, source, sibling, loose)
-    plain = run("list", archive)
+    run("--create", archive, "--compression", "snappy")
+    run("--add", archive, source, sibling, loose)
+    plain = run("--list", archive)
     assert names(plain) == {"source", "source-plus", "loose.bin"}
     assert plain.splitlines()[1].startswith(" ["), "no heading without PATH"
-    selected = run("list", archive, "source")
+    selected = run("--list", archive, "source")
     assert selected.splitlines()[1] == "/source"
     assert names(selected) == {"alpha", "empty", "file.bin"}
-    assert run("list", archive, "source/") == selected
-    empty = run("list", archive, "source/empty")
+    assert run("--list", archive, "source/") == selected
+    empty = run("--list", archive, "source/empty")
     assert empty == "\n/source/empty\n0 entries.\n", empty
-    root = run("list", archive, "/")
+    root = run("--list", archive, "/")
     assert root.splitlines()[1] == "/" and names(root) == names(plain)
-    recursive = run("list", archive, "-r", "source")
+    recursive = run("--list", archive, "-r", "source")
     assert recursive.splitlines()[1] == "/source"
     assert names(recursive, True) == {"alpha", "beta", "gamma", "same.bin", "empty", "file.bin"}
     for row in rows(recursive):
@@ -60,16 +60,16 @@ with tempfile.TemporaryDirectory(prefix="mnx-list-") as folder:
     deep = next(row for row in rows(recursive) if row[32:52].strip() == "same.bin")
     assert deep[7:29].strip() == "/source/.../gamma"
     assert "[CE ]" in deep
-    recursive_root = run("list", "-r", archive)
+    recursive_root = run("--list", "-r", archive)
     assert len(rows(recursive_root)) == 10
-    assert run("list", archive, "source", "--recursive") == recursive
-    with_ids = run("list", archive, "--ids")
+    assert run("--list", archive, "source", "--recursive") == recursive
+    with_ids = run("--list", archive, "--ids")
     source_line = next(row for row in rows(with_ids) if row[7:27].strip() == "source")
     source_id = source_line.split()[-1]
     assert re.fullmatch(r"[0-9a-f-]{36}", source_id)
-    assert run("list", archive, source_id) == selected
-    for args in [("list", archive, "source/file.bin"), ("list", archive, "missing"),
-                 ("list", archive, "-r", "--recursive")]:
+    assert run("--list", archive, source_id) == selected
+    for args in [("--list", archive, "source/file.bin"), ("--list", archive, "missing"),
+                 ("--list", archive, "-r", "--recursive")]:
         failure = subprocess.run([str(cli), *map(str, args), *auth], env=env,
                                  capture_output=True, text=True)
         assert failure.returncode != 0, args

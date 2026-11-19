@@ -5,8 +5,8 @@ namespace Mash.UI.MNXFile.CLI;
 internal static class Program {
     private static int Main(string[] args) {
         ConsoleText.Configure();
-        if (args.Length == 1 && args[0] == "--version") {
-            return VersionDisplay.Print("mnx");
+        if (args.Length > 0 && VersionDisplay.IsCommand(args[0])) {
+            return VersionDisplay.Run(args, "mnx");
             }
 
         if (args.Length > 0 && IsInteractiveSwitch(args[0])) {
@@ -17,7 +17,7 @@ internal static class Program {
         }
 
     private static bool IsInteractiveSwitch(string argument) {
-        return argument.ToLowerInvariant() is "-i" or "-interactive" or "--i" or "--interactive" or "/i";
+        return argument == "-i" || argument.Equals("--interactive", StringComparison.OrdinalIgnoreCase);
         }
 
     private static int LaunchInteractive(IEnumerable<string> arguments) {

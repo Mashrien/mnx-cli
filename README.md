@@ -16,6 +16,13 @@ Both call the separately installed **[MNXFile](https://github.com/Mashrien/MNXFi
 native engine. Archive code and codecs belong to that project. For the desktop GUI,
 see **[MNXArchiver](https://github.com/Mashrien/MNXArchiver)**.
 
+`mnx` requires a double-hyphen prefix for full command and option names.
+Inside `mnxi`, commands are bare (`list`, `open`, `version`), and full option
+names use `--`. Both programs support `-h` / `--help`, `-V` / `--version` and
+`-r` / `--recursive`. `mnx -i` / `mnx --interactive` starts `mnxi`.
+Single-hyphen full names such as `-recursive` are rejected. Use a standalone
+`--` to pass subsequent paths literally, including names beginning with a hyphen.
+
 ## Downloads and installation
 
 Latest source changes: [portable Linux library lookup](docs/releases/1.2.0-alpha.5.md).
@@ -30,19 +37,19 @@ runtime is needed. [Packaging instructions](packaging/README.md) cover release b
 ## Quick use
 
 ```sh
-mnx create backup.mnx --compression snappy
-mnx add backup.mnx ./Documents ./Pictures
-mnx list backup.mnx
-mnx list backup.mnx /Documents -r
-mnx search backup.mnx report
-mnx verify backup.mnx
-mnx extract backup.mnx /Documents ./restored
-mnx compact backup.mnx
+mnx --create backup.mnx --compression snappy
+mnx --add backup.mnx ./Documents ./Pictures
+mnx --list backup.mnx
+mnx --list backup.mnx /Documents -r
+mnx --search backup.mnx report
+mnx --verify backup.mnx
+mnx --extract backup.mnx /Documents ./restored
+mnx --compact backup.mnx
 ```
 
 `list` shows root entries by default; an archive folder path selects another folder,
 and `-r` includes descendants. Search is a case-insensitive substring match on file
-and folder **names**. `mnx help` lists options and commands, including range reads,
+and folder **names**. `mnx --help` lists options and commands, including range reads,
 delete, metadata and queue resume.
 
 For encryption, create with `--password-env VARIABLE` and supply the same option
@@ -56,12 +63,31 @@ mnxi backup.mnx
 mnx --interactive backup.mnx
 ```
 
-Interactive aliases are `-i`, `-interactive`, `--i`, `--interactive` and `/i`.
+Use `-i` or `--interactive` to start the interactive program.
 Keep `mnx` and `mnxi` together so forwarding can locate the interactive executable.
 Type `help` inside a session. Terminal progress updates overwrite a line; redirected
 output uses readable log lines. Ctrl+C during supported work requests cancellation.
-Saved queues resume with `mnx resume backup.mnq [ARCHIVE]` using the archive's existing
+Saved queues resume with `mnx --resume backup.mnq [ARCHIVE]` using the archive's existing
 compression/encryption. See [MNXFile's queue format](https://github.com/Mashrien/MNXFile/blob/master/MNQ_FORMAT.md).
+
+Extract multiple entries with `-L` or `--extlist`. The destination is a directory,
+and entries retain their full archive paths. Wildcards match the last path
+component. `*` selects the current archive folder's children, and selected folders
+include their descendants. Overlapping selections are processed once.
+
+```sh
+mnx --extract backup.mnx ./restored --extlist="Documents/report.txt,Pictures/*"
+mnx --extract backup.mnx ./restored -L "Documents/*.txt,Pictures"
+```
+
+Inside `mnxi`, use `extract ./restored -L "report.txt,photos/*"`. Selectors are
+relative to the current archive folder, and `/` starts at the archive root.
+Escape literal commas in names, for example `--extlist="notes\, old.txt,photos/*"`.
+Double-quote the whole list to group spaces and preserve apostrophes.
+Leading and trailing whitespace is trimmed from each selector; whitespace inside
+file and folder names is preserved.
+The complete selection is checked before extraction starts. A missing entry or
+an unmatched wildcard returns an error. Existing files require `--overwrite`.
 
 ## Build from source
 
@@ -69,13 +95,13 @@ Install the **.NET 10 SDK**; native builds also need the platform's Native AOT t
 (`clang` and development headers on Linux; Visual Studio C++ tools/Windows SDK on
 Windows). No installed .NET runtime is required to run the published executables.
 
-The projects pin **`Mash.MNXFile.Client` version `1.3.0-alpha.6`**. It is not yet on
+The projects pin **`Mash.MNXFile.Client` version `1.3.0-alpha.7`**. It is not yet on
 NuGet.org. Build that package from MNXFile first, then build this repository:
 
 ```sh
 git clone https://github.com/Mashrien/MNXFile.git
 git clone https://github.com/Mashrien/mnx-cli.git
-(cd MNXFile && MNXBuildNumber=6 ./build.sh --test)
+(cd MNXFile && MNXBuildNumber=7 ./build.sh --test)
 cd mnx-cli
 export MNXFILE_NATIVE_LIBRARY="$(realpath ../MNX_Builds/mnxfile/linux-x64/libmnxfile.so.1)"
 ./build.sh --test
@@ -101,8 +127,13 @@ reuses that number without advancing the counter.
 
 Install the matching MNXFile native runtime once: `libmnxfile.so.1` on Linux or
 `MNXFile.Native.dll` on Windows. A development override is
-`MNXFILE_NATIVE_LIBRARY=/absolute/path/to/library`. `--help` and `--version` work
-without it; archive operations need a compatible ABI1/protocol1 engine.
+`MNXFILE_NATIVE_LIBRARY=/absolute/path/to/library`. `--help` works without the engine.
+`mnx --version` / `mnx -V` and `mnxi --version` / `mnxi -V` display both
+the program version and the version reported by the loaded MNXFile engine. Inside
+`mnxi`, `version`, `--version` and `-V` also work before opening an archive. The version
+query requires MNXFile `1.3.0-alpha.7` or newer. If the library cannot be loaded or
+queried, the program still prints its own version, reports `MNXFile unavailable`,
+and returns exit code 1. Archive operations require a compatible ABI1/protocol1 engine.
 Neither executable embeds a private copy of the archive engine or its codecs.
 
 Releases go to `../MNX_Builds/mnx-cli/linux-x64/` or `win-x64/` and also stage Linux
