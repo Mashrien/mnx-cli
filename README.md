@@ -25,7 +25,7 @@ Single-hyphen full names such as `-recursive` are rejected. Use a standalone
 
 ## Downloads and installation
 
-Latest source changes: [portable Linux library lookup](docs/releases/1.2.0-alpha.5.md).
+Latest source changes: [MNXArchiver archive plugins](docs/releases/1.3.0-alpha.9.md).
 
 [Releases](https://github.com/Mashrien/mnx-cli/releases) contain **mnx-cli** RPM/DEB,
 a portable Linux tar and a Windows x64 ZIP. Every package contains both `mnx` and
@@ -56,6 +56,26 @@ For encryption, create with `--password-env VARIABLE` and supply the same option
 when reopening the archive. Avoid literal passwords in command-line arguments.
 Compression choices are `none`, `brotli`, `lz4` and `snappy`; Brotli uses `--level 1..9`.
 Compression/encryption/chunk-layout choices are fixed at creation.
+
+### Other archive formats (MNXArchiver plugins)
+
+`mnx` loads the same archive plugins as MNXArchiver from
+`${XDG_CONFIG_HOME:-~/.config}/mnxarchiver/plugins/` (then `/usr/lib/mnxarchiver/plugins/`
+on Linux). A file that is not an MNX archive opens through the plugin whose signature
+matches it, for `--list`, `--search`, `--info` and `--extract` (including wildcards,
+`--extlist` and `--overwrite`). Other commands are refused for plugin formats.
+`mnx --plugins` shows which modules loaded and why any were rejected.
+
+```sh
+mnx --plugins
+mnx --list game.rpf -r
+MNX_RPF9_EXECUTABLE=/path/to/game.exe mnx --extract game.rpf 'data/*' ./out
+```
+
+Plugin settings such as `MNX_RPF9_EXECUTABLE` or `SCARLETT_XVD_CIK` are read by the
+plugin from the environment, exactly as when MNXArchiver runs it. Image and video
+preview plugins are GUI-only and skipped. `mnx` implements the MNXArchiver 3.0 plugin
+host contract (ABI 1, module releases 1.0.0–2.0.999).
 
 ```sh
 mnxi
@@ -120,7 +140,7 @@ $env:MNXFILE_NATIVE_LIBRARY = (Resolve-Path "..\MNX_Builds\mnxfile\win-x64\MNXFi
 ```
 
 `MNXPackageFeed` selects the dependency feed in PowerShell too. Each build reserves
-its own counter; current CLI version is `1.2.0-alpha.N`. An explicit `MNXBuildNumber`
+its own counter; current CLI version is `1.3.0-alpha.N`. An explicit `MNXBuildNumber`
 reuses that number without advancing the counter.
 
 ## Runtime and output
