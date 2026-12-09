@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO.Enumeration;
 using System.Text.RegularExpressions;
 using MNX;
+using Mash.UI.MNXFile.CLI.Plugins;
 using Mash.UI.MNXFile.Tools;
 using DiskFile = System.IO.File;
 
@@ -43,6 +44,7 @@ internal sealed class CommandApplication {
                 "range" => Range(Parse(args, "password-env", "overwrite")),
                 "delete" => Delete(Parse(args, "password-env")),
                 "compact" => Compact(Parse(args, "password-env")),
+                "plugins" => ListPlugins(Parse(args)),
                 _ => throw new ArgumentException($"Unknown command '{args[0]}'. Run 'mnx --help' for usage.")};
             }
         catch (Exception error) {
@@ -389,6 +391,9 @@ internal sealed class CommandApplication {
 
     private int List(Arguments args) {
         args.Require(1, 2);
+        if (OpenPlugin(args) is { } plugin) {
+            return plugin.List(args.Positionals.Count == 2 ? args.Positionals[1] : null, args.Has("recursive"));
+            }
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
         Dictionary<Guid, string>? paths = Paths(archive);
@@ -424,6 +429,9 @@ internal sealed class CommandApplication {
         string text = args.Positionals[1];
         if (text.Length == 0) {
             throw new ArgumentException("Search text must not be empty.");
+            }
+        if (OpenPlugin(args) is { } plugin) {
+            return plugin.Search(text);
             }
 
         using ArchiveLease lease = Open(args);
@@ -474,6 +482,9 @@ internal sealed class CommandApplication {
 
     private int Info(Arguments args) {
         args.Require(1, 1);
+        if (OpenPlugin(args) is { } plugin) {
+            return plugin.Info();
+            }
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
         ArchiveInfo info = archive.GetArchiveInfo();
@@ -517,6 +528,15 @@ internal sealed class CommandApplication {
         string? selection = args.Get("extlist");
         int argumentCount = selection is null ? 3 : 2;
         args.Require(argumentCount, argumentCount);
+        if (OpenPlugin(args) is { } plugin) {
+            bool replace = args.Has("overwrite");
+            if (selection is not null) {
+                return plugin.Extract(selection, "", args.Positionals[1], replace);
+                }
+            return args.Positionals[1].Contains('*')
+                ? plugin.Extract(ExtractionList.Format(new[] { args.Positionals[1] }), "", args.Positionals[2], replace)
+                : plugin.Extract(null, args.Positionals[1], args.Positionals[2], replace);
+            }
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
         if (selection is not null) {
@@ -673,6 +693,9 @@ internal sealed class CommandApplication {
             return new ArchiveLease(_activeArchive, ownsArchive: false);
             }
 
+        if (PluginArchive.FormatOf(args.Positionals[0]) is { } format) {
+            throw new NotSupportedException($"{format.Name} archives ({format.Id}) support --list, --search, --info and --extract in mnx.");
+            }
         Archive archive = new Archive();
         try {
             archive.Open(Path.GetFullPath(args.Positionals[0]), Password(args));
@@ -683,6 +706,35 @@ internal sealed class CommandApplication {
             throw;
             }
         }
+
+    /// <summary>Opens a non-MNX archive through an installed MNXArchiver module, or returns null.</summary>
+    private PluginArchive? OpenPlugin(Arguments args) {
+        return _activeArchive is null ? PluginArchive.TryOpen(args.Positionals[0]) : null;
+        }
+
+    private static int ListPlugins(Arguments args) {
+        args.Require(0, 0);
+        PluginCatalog catalog = PluginCatalog.Installed;
+        Console.WriteLine($"Archive modules loaded: {catalog.Modules.Count}");
+        foreach (NativeArchiveModule module in catalog.Modules) {
+            PluginFormat format = module.Format;
+            Console.WriteLine($"  {format.Name} {format.Version} ({Path.GetFileName(module.LibraryPath)}): "
+                + $"{string.Join(", ", format.Extensions)}, format {string.Join(", ", format.Versions.Select(version => version.Version))}");
+            }
+        if (catalog.Providers.Count > 0) {
+            Console.WriteLine("Preview providers skipped (GUI only): " + string.Join(", ", catalog.Providers));
+            }
+        if (catalog.Issues.Count > 0) {
+            Console.WriteLine("Rejected modules:");
+            foreach (string issue in catalog.Issues) {
+                Console.WriteLine("  " + issue);
+                }
+            }
+        Console.WriteLine($"Plugin host:   MNXArchiver {PluginProtocol.HostVersion} contract, ABI {PluginProtocol.AbiVersion}");
+        Console.WriteLine("Directories:   " + string.Join(", ", catalog.Directories));
+        return 0;
+        }
+
     internal static string? Password(Arguments args) {
         string? variable = args.Get("password-env");
         if (variable is null) {
@@ -890,11 +942,13 @@ internal sealed class CommandApplication {
         HelpText.Row("", "--range ARCHIVE PATH OFFSET LENGTH DEST", "Extract a byte range.");
         HelpText.Row("", "--delete ARCHIVE PATH", "Delete an entry from the archive.");
         HelpText.Row("", "--compact ARCHIVE", "Fill holes and truncate the archive tail.");
+        HelpText.Row("", "--plugins", "Show MNXArchiver archive plugins mnx can use.");
         HelpText.Row("-i", "--interactive [ARCHIVE]", "Start mnxi beside this executable.");
         HelpText.Row("-h", "--help", "Display this help.");
         HelpText.Row("-V", "--version", "Display both program and MNXFile library version");
         HelpText.ArchiveOptions(interactive: false);
         Console.WriteLine("PATH inside an archive may also be an entry ID. Quote paths containing spaces.");
+        Console.WriteLine("Other formats open through MNXArchiver plugins for --list, --search, --info and --extract.");
         Console.WriteLine("OFFSET and LENGTH accept bytes, decimal GB or binary GiB/MiB (500MiB, 4GB).");
         }
 

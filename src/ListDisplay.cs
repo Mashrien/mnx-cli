@@ -56,7 +56,7 @@ internal static class ListDisplay {
         bool directory,
         string name,
         ulong bytes,
-        DateTime creation,
+        DateTime? creation,
         int nameWidth,
         int byteWidth,
         bool compressed = false,
@@ -65,7 +65,7 @@ internal static class ListDisplay {
         ) {
         (string? number, string? unit) = HumanSize(bytes);
         string count = bytes.ToString(CultureInfo.InvariantCulture);
-        string date = creation.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
+        string date = creation?.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture) ?? "-";
         // Each letter has its own fixed slot. Spanning is reserved, not implemented.
         string flags = $"[{(!directory && compressed ? 'C' : ' ')}{(encrypted ? 'E' : ' ')} ]";
         string prefix = $" [{(directory ? 'D' : 'F')}]   ";
