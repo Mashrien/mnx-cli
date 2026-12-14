@@ -8,7 +8,7 @@
     <MNXCounterFile>$(MSBuildThisFileDirectory)BuildNumber.txt</MNXCounterFile>
     <MNXBuildNumberReserved Condition="'$(MNXBuildNumber)' != ''">true</MNXBuildNumberReserved>
     <MNXBuildNumber Condition="'$(MNXBuildNumber)' == ''">$([System.IO.File]::ReadAllText('$(MNXCounterFile)').Trim())</MNXBuildNumber>
-    <Version>$(MNXVersionPrefix)-alpha.$(MNXBuildNumber)</Version>
+    <Version>$(MNXVersionPrefix).$(MNXBuildNumber)</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <AssemblyVersion>$(MNXVersionPrefix).$(MNXBuildNumber)</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
