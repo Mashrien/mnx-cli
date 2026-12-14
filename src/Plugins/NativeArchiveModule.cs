@@ -28,7 +28,8 @@ internal sealed unsafe class NativeArchiveModule {
             ?? throw new InvalidDataException("The plugin returned no format descriptor.");
         PluginDescriptorValidation.Validate(Format);
         _signatures = Format.Versions.Select(entry => (entry, Convert.FromHexString(entry.MagicHex))).ToArray();
-        SignatureLength = _signatures.Max(entry => entry.Version.MagicOffset + entry.Magic.Length);
+        SignatureLength = _signatures.Where(entry => !entry.Version.MagicFlags.HasFlag(MagicFlags.FromEnd))
+            .Select(entry => entry.Version.MagicOffset + entry.Magic.Length).DefaultIfEmpty(4).Max();
         // The module checks both release ranges itself; a refusal leaves it unavailable.
         Invoke(new PluginRequest { Operation = "negotiate" });
         }
@@ -40,10 +41,10 @@ internal sealed unsafe class NativeArchiveModule {
         }
 
     /// <summary>The longest signature of this module found in the header, as (version, length).</summary>
-    internal (PluginFormatVersion Version, int Length)? Match(ReadOnlySpan<byte> header) {
+    internal (PluginFormatVersion Version, int Length)? Match(ReadOnlySpan<byte> header, Stream? source = null) {
         (PluginFormatVersion, int)? result = null;
         foreach ((PluginFormatVersion version, byte[] magic) in _signatures) {
-            if (header.Length < version.MagicOffset || !header[version.MagicOffset..].StartsWith(magic)) {
+            if (!PluginSignature.Matches(version, magic, header, source)) {
                 continue;
                 }
             if (result is null || magic.Length > result.Value.Item2) {

@@ -61,7 +61,7 @@ internal static class PluginDescriptorValidation {
                 }
             ValidateSignature(entry.MagicHex);
             ValidateSignatureRange(entry);
-            if (!signatures.Add($"{entry.MagicOffset}/{entry.MagicHex}")) {
+            if (!signatures.Add($"{entry.MagicFlags}/{entry.MagicOffset}/{entry.MagicHex}")) {
                 throw new InvalidDataException("The module declared a duplicate archive signature.");
                 }
             }
@@ -77,11 +77,15 @@ internal static class PluginDescriptorValidation {
                 }
             return;
             }
-        if (signature.MagicFlags != MagicFlags.ExplicitRange) {
+        if (signature.MagicFlags != MagicFlags.ExplicitRange
+            && signature.MagicFlags != (MagicFlags.ExplicitRange | MagicFlags.FromEnd)) {
             throw new InvalidDataException("The module uses unknown signature flags.");
             }
-        if (signature.MagicOffset is < 0 or > 4096 || signature.MagicSize != signature.MagicHex.Length / 2) {
-            throw new InvalidDataException("The signature offset must be 0–4096 and its size must match the supplied bytes.");
+        if (signature.MagicOffset is < 0 or > 1048576 || signature.MagicSize != signature.MagicHex.Length / 2) {
+            throw new InvalidDataException("The signature offset must be 0–1048576 and its size must match the supplied bytes.");
+            }
+        if (signature.MagicFlags.HasFlag(MagicFlags.FromEnd) && signature.MagicOffset < signature.MagicSize) {
+            throw new InvalidDataException("A footer signature must fit before the end of the file.");
             }
         }
 

@@ -155,25 +155,28 @@ internal sealed class PluginCatalog {
     /// <summary>The module whose signature best matches the file, or null. Throws on a tie,
     /// or when a module claims the extension but no installed module recognizes the header.</summary>
     internal (NativeArchiveModule Module, PluginFormatVersion Version)? Match(string path) {
-        Span<byte> header = stackalloc byte[_headerLength];
-        int length;
-        using (FileStream input = File.OpenRead(path)) {
-            length = input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
-            }
+        byte[] headerBuffer = new byte[_headerLength];
+        Span<byte> header = headerBuffer;
+        using FileStream input = File.OpenRead(path);
+        int length = input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
 
         (NativeArchiveModule, PluginFormatVersion)? best = null;
+        string extension = Path.GetExtension(path);
+        bool bestClaimsExtension = false;
         int bestLength = 0;
         bool ambiguous = false;
         foreach (NativeArchiveModule module in Modules) {
-            if (module.Match(header[..length]) is not { } match) {
+            if (module.Match(header[..length], input) is not { } match) {
                 continue;
                 }
-            if (match.Length > bestLength) {
+            bool claimsExtension = module.Format.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
+            if (match.Length > bestLength || match.Length == bestLength && claimsExtension && !bestClaimsExtension) {
                 best = (module, match.Version);
                 bestLength = match.Length;
+                bestClaimsExtension = claimsExtension;
                 ambiguous = false;
                 }
-            else if (match.Length == bestLength) {
+            else if (match.Length == bestLength && claimsExtension == bestClaimsExtension) {
                 ambiguous = true;
                 }
             }

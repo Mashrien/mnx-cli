@@ -20,6 +20,7 @@ internal enum PluginActions : uint {
 internal enum MagicFlags : byte {
     None          = 0,
     ExplicitRange = 1 << 0,
+    FromEnd       = 1 << 1,
     }
 
 internal sealed record PluginFormatVersion(string Version, string MagicHex, PluginActions Actions,
@@ -70,9 +71,9 @@ internal static class PluginProtocol {
     internal const int MaxPathComponent = 255;
     // Modules check the host release against their MNXArchiver range. mnx implements
     // the MNXArchiver 3.0 host contract, so it reports that release rather than its own.
-    internal const string HostVersion = "3.0.0";
+    internal const string HostVersion = "3.1.0";
     internal const string MinPluginVersion = "1.0.0";
-    internal const string MaxPluginVersion = "2.0.999";
+    internal const string MaxPluginVersion = "2.1.999.65535";
 
     internal static bool Supports(string value, string minimum, string maximum) {
         return Version.TryParse(value, out Version? version)

@@ -74,8 +74,9 @@ MNX_RPF9_EXECUTABLE=/path/to/game.exe mnx --extract game.rpf 'data/*' ./out
 
 Plugin settings such as `MNX_RPF9_EXECUTABLE` or `SCARLETT_XVD_CIK` are read by the
 plugin from the environment, exactly as when MNXArchiver runs it. Image and video
-preview plugins are GUI-only and skipped. `mnx` implements the MNXArchiver 3.0 plugin
-host contract (ABI 1, module releases 1.0.0–2.0.999).
+preview plugins are GUI-only and skipped. `mnx` implements the MNXArchiver 3.1 plugin
+host contract (ABI 1, module releases 1.0.0–2.1.999.65535). Plugin descriptors can
+identify a bounded header range or a footer range measured back from EOF.
 
 ```sh
 mnxi
@@ -140,7 +141,7 @@ $env:MNXFILE_NATIVE_LIBRARY = (Resolve-Path "..\MNX_Builds\mnxfile\win-x64\MNXFi
 ```
 
 `MNXPackageFeed` selects the dependency feed in PowerShell too. Each build reserves
-its own counter; current CLI version is `1.3.0-alpha.N`. An explicit `MNXBuildNumber`
+its own counter; current CLI version is `1.4.0-alpha.N`. An explicit `MNXBuildNumber`
 reuses that number without advancing the counter.
 
 ## Runtime and output
