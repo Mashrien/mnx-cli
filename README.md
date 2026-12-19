@@ -2,37 +2,54 @@
 
 **Terminal tools for large network archives and NAS backups.**
 
-## RPF entry offsets and ranges
+## RPF provider commands
 
-The Scarlett provider adds native entry numbers, hexadecimal archive offsets,
-and stored byte counts to RPF listings. Entry numbers are zero-based RPF table
-slots and remain the same when the displayed paths are sorted. Physical offsets
-point at stored payloads (including resource prefixes and any padding); they are
-not offsets into decoded file data.
+The RPF provider registers `--rpf`; its syntax and all format-specific work live
+in the provider. These commands are available in `mnx`, not the interactive shell.
 
 ```sh
-mnx --list game.rpf -r
-mnx --list game.rpf --erange 10:12
-mnx --extract game.rpf ./selected --erange 10:12
-mnx --extract game.rpf path/resource.bin ./part.bin --drange 0x1000:64KiB
-mnx --drange game.rpf path/resource.bin 0x1000 64KiB ./part.bin
+mnx --rpf game.rpf --list
+mnx --rpf game.rpf --list /folder/ -r
+mnx --rpf game.rpf --erange 10:12
+mnx --rpf game.rpf --drange 0x1000:64k > raw-span.bin
+mnx --rpf game.rpf --getdspan index:10
+mnx --rpf game.rpf --getename loc:0x1000
+mnx --rpf game.rpf --geteindex "name:path/entry name.bin"
+mnx --rpf game.rpf/node/internal_archive.rpf --erange 0:5
+mnx --rpf --help
 ```
 
-`--erange FIRST:LAST` selects both endpoints and preserves paths when extracting.
-`--drange OFFSET:LENGTH` extracts exactly that many **decoded** bytes from one
-file; offsets and lengths accept decimal bytes, size suffixes, or `0x` hex.
-The existing `--range ARCHIVE PATH OFFSET LENGTH DEST` command remains an alias.
-Ranges outside the file fail before creating output. A zero-length range is
-allowed, including at EOF. Existing output requires `--overwrite`.
+Entry indexes are zero-based; `--erange` includes both endpoints. `--drange`
+returns **raw bytes from the selected archive's start**, not decoded member bytes.
+Unadorned quantities are bytes; `k` means KiB. Hexadecimal offsets are accepted.
+The output is binary stdout, with errors on stderr. `--getdspan` prints decimal
+`firstByte:storedLength`, including any stored prefix and padding. `--getename`
+returns a full archive-relative path. A `loc:` selector matches the entry's stored
+span, excluding its end byte; headers/gaps do not match. Names absent from the
+native archive remain the provider's generated slot/hash names.
 
-Data ranges use the provider's existing streaming ABI and a bounded 128 KiB
-transfer buffer. The provider handles seeking/decompression. Entry ranges need
-a provider that supplies native entry numbers. These options are mutually
-exclusive with each other and with `--extlist` on an extraction command.
+Nested paths have the same operations. Offsets then refer to that inner archive's
+raw representation after the parent member has been decoded. They cannot always
+be translated to an outer physical offset when that member is compressed.
+Nested readers use seekable streams without extracting archives to temporary
+files. The provider limits nesting to 32 levels.
+
+`--erange` and `--drange` are not ordinary `--list`/`--extract` options. The original
+`mnx --range ARCHIVE PATH OFFSET LENGTH DEST` command remains available for decoded
+member ranges through streaming providers.
 
 The CLI checks `~/.config/mnxarchiver/plugins/cli/` before the shared plugin
-directory. A file there overrides the same plugin filename for the CLI only,
-allowing a new CLI provider to coexist with an older GUI installation.
+folder. A file there overrides the same filename for the CLI only, allowing a
+new provider to coexist with an older GUI installation.
+
+### Adding provider commands
+
+A module can append `commands: [{name, description, apiVersion: 1}]` to its format
+descriptor and export `mnx_plugin_command`. The host registers each unique name,
+rejects collisions with built-in commands, and forwards the remaining argument
+array unchanged. The normal JSON response reports errors; an output callback
+streams text or binary bytes to stdout in blocks of at most 128 KiB. See
+[the provider's ABI declaration](https://github.com/Mashrien/ext.format.xbox-scarlett/blob/main/include/mnx_plugin.h).
 
 MNX was created for archives/backups that can reach hundreds of gigabytes or
 terabytes on network storage. Its front index lets these tools browse/search without

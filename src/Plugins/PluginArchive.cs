@@ -127,7 +127,7 @@ internal sealed partial class PluginArchive {
         return _nodes.Values.Where(node => node.Path.StartsWith(prefix, StringComparison.Ordinal));
         }
 
-    internal int List(string? folder, bool recursive, EntryRange? range = null) {
+    internal int List(string? folder, bool recursive) {
         string selected = "";
         if (folder is not null) {
             Node node = Resolve(folder);
@@ -137,23 +137,7 @@ internal sealed partial class PluginArchive {
             selected = node.Path;
             }
         IEnumerable<Node> entries = recursive ? Descendants(selected) : _nodes.Values.Where(node => Parent(node.Path) == selected);
-        if (range.HasValue) {
-            ValidateRange(range.Value);
-            // Native slots address files across the catalogue, including nested paths.
-            entries = Descendants(selected).Where(node => range.Value.Contains(node.EntryIndex));
-            recursive = true;
-            }
         return Print(entries, recursive, folder is null ? null : "/" + selected, "entries");
-        }
-
-    private void ValidateRange(EntryRange range) {
-        int highest = _nodes.Values.Select(node => node.EntryIndex ?? -1).DefaultIfEmpty(-1).Max();
-        if (highest < 0) {
-            throw new NotSupportedException("This provider does not supply native entry numbers for --erange.");
-            }
-        if (range.Last > highest) {
-            throw new ArgumentOutOfRangeException(nameof(range), $"The last native entry number is {highest}.");
-            }
         }
 
     internal int Search(string text) {
@@ -201,20 +185,13 @@ internal sealed partial class PluginArchive {
         }
 
     /// <summary>Extracts one entry to DEST (a file, or a folder's contents), or a selection list under DEST keeping archive paths.</summary>
-    internal int Extract(string? selection, string entry, string destination, bool overwrite, EntryRange? range = null) {
+    internal int Extract(string? selection, string entry, string destination, bool overwrite) {
         if ((_actions & PluginActions.Extract) == 0) {
             throw new NotSupportedException($"The {_module.Format.Name} module cannot extract format version {_version.Version}.");
             }
         string target = Path.GetFullPath(destination);
         List<PluginOutput> outputs = new List<PluginOutput>();
-        if (range.HasValue) {
-            ValidateRange(range.Value);
-            foreach (Node node in _nodes.Values.Where(node => range.Value.Contains(node.EntryIndex))) {
-                string output = Path.Combine(target, node.Path.Replace('/', Path.DirectorySeparatorChar));
-                outputs.Add(new PluginOutput(node.Path, output));
-                }
-            }
-        else if (selection is null) {
+        if (selection is null) {
             Node node = Resolve(entry);
             if (node.IsDirectory) {
                 AddTree(node, target, outputs, includeSelf: false);

@@ -36,16 +36,16 @@ internal sealed class CommandApplication {
                 "add" => Add(Parse(args, "password-env")),
                 "resume" => Resume(Parse(args, "password-env")),
                 "compare" => Compare(Parse(args, "password-env")),
-                "list" => List(Parse(args, "password-env", "ids", "recursive", "erange")),
+                "list" => List(Parse(args, "password-env", "ids", "recursive")),
                 "search" => Search(Parse(args, "password-env", "ids")),
                 "info" => Info(Parse(args, "password-env")),
                 "verify" => Verify(Parse(args, "password-env")),
-                "extract" => Extract(Parse(args, "password-env", "overwrite", "extlist", "erange", "drange")),
-                "range" or "drange" => Range(Parse(args, "password-env", "overwrite")),
+                "extract" => Extract(Parse(args, "password-env", "overwrite", "extlist")),
+                "range" => Range(Parse(args, "password-env", "overwrite")),
                 "delete" => Delete(Parse(args, "password-env")),
                 "compact" => Compact(Parse(args, "password-env")),
                 "plugins" => ListPlugins(Parse(args)),
-                _ => throw new ArgumentException($"Unknown command '{args[0]}'. Run 'mnx --help' for usage.")};
+                _ => PluginCommandRouter.Run(args)};
             }
         catch (Exception error) {
             Console.Error.WriteLine($"error: {error.Message}");
@@ -392,11 +392,7 @@ internal sealed class CommandApplication {
     private int List(Arguments args) {
         args.Require(1, 2);
         if (OpenPlugin(args) is { } plugin) {
-            EntryRange? range = args.Get("erange") is string text ? EntryRange.Parse(text) : null;
-            return plugin.List(args.Positionals.Count == 2 ? args.Positionals[1] : null, args.Has("recursive"), range);
-            }
-        if (args.Get("erange") is not null) {
-            throw new NotSupportedException("--erange requires a provider that supplies native entry numbers.");
+            return plugin.List(args.Positionals.Count == 2 ? args.Positionals[1] : null, args.Has("recursive"));
             }
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
@@ -530,39 +526,16 @@ internal sealed class CommandApplication {
 
     private int Extract(Arguments args) {
         string? selection = args.Get("extlist");
-        string? entryRange = args.Get("erange");
-        string? dataRange = args.Get("drange");
-        int selections = (selection is null ? 0 : 1) + (entryRange is null ? 0 : 1) + (dataRange is null ? 0 : 1);
-        if (selections > 1) {
-            throw new ArgumentException("Use only one of --extlist, --erange or --drange per extraction.");
-            }
-        if (dataRange is not null) {
-            args.Require(3, 3);
-            string[] values = dataRange.Split(':');
-            if (values.Length != 2) {
-                throw new ArgumentException("Use --drange OFFSET:LENGTH, measured in decoded file bytes.");
-                }
-            List<string> arguments = new List<string> {
-                args.Positionals[0], args.Positionals[1], values[0], values[1], args.Positionals[2],
-                };
-            return Range(new Arguments(arguments, args.Values, args.Switches));
-            }
-        int argumentCount = selection is null && entryRange is null ? 3 : 2;
+        int argumentCount = selection is null ? 3 : 2;
         args.Require(argumentCount, argumentCount);
         if (OpenPlugin(args) is { } plugin) {
             bool replace = args.Has("overwrite");
-            if (entryRange is not null) {
-                return plugin.Extract(null, "", args.Positionals[1], replace, EntryRange.Parse(entryRange));
-                }
             if (selection is not null) {
                 return plugin.Extract(selection, "", args.Positionals[1], replace);
                 }
             return args.Positionals[1].Contains('*')
                 ? plugin.Extract(ExtractionList.Format(new[] { args.Positionals[1] }), "", args.Positionals[2], replace)
                 : plugin.Extract(null, args.Positionals[1], args.Positionals[2], replace);
-            }
-        if (entryRange is not null) {
-            throw new NotSupportedException("--erange requires a provider that supplies native entry numbers.");
             }
         using ArchiveLease lease = Open(args);
         Archive archive = lease.Archive;
@@ -977,7 +950,6 @@ internal sealed class CommandApplication {
         HelpText.Row("", "--extract ARCHIVE PATH DEST", "Extract an entry to a file or directory.");
         HelpText.Row("", "--extract ARCHIVE DEST --extlist=\"PATHS\"", "Extract several entries, keeping their archive paths.");
         HelpText.Row("", "--range ARCHIVE PATH OFFSET LENGTH DEST", "Extract a byte range.");
-        HelpText.Row("", "--drange ARCHIVE PATH OFFSET LENGTH DEST", "Extract decoded bytes (alias of --range).");
         HelpText.Row("", "--delete ARCHIVE PATH", "Delete an entry from the archive.");
         HelpText.Row("", "--compact ARCHIVE", "Fill holes and truncate the archive tail.");
         HelpText.Row("", "--plugins", "Show MNXArchiver archive plugins mnx can use.");
@@ -986,7 +958,8 @@ internal sealed class CommandApplication {
         HelpText.Row("-V", "--version", "Display both program and MNXFile library version");
         HelpText.ArchiveOptions(interactive: false);
         Console.WriteLine("PATH inside an archive may also be an entry ID. Quote paths containing spaces.");
-        Console.WriteLine("Plugins support --list, --search, --info and --extract; streaming providers also support --drange.");
+        Console.WriteLine("Plugins support --list, --search, --info and --extract; streaming providers also support --range.");
+        PluginCommandRouter.PrintHelp();
         Console.WriteLine("OFFSET and LENGTH accept bytes, decimal GB or binary GiB/MiB (500MiB, 4GB).");
         }
 

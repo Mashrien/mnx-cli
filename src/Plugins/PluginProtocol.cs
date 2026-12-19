@@ -26,7 +26,8 @@ internal enum MagicFlags : byte {
 internal sealed record PluginFormatVersion(string Version, string MagicHex, PluginActions Actions,
     MagicFlags MagicFlags = MagicFlags.None, int MagicOffset = 0, int MagicSize = 0);
 internal sealed record PluginFormat(string Id, string Name, string Version, string MinHostVersion, string MaxHostVersion,
-    string[] Extensions, PluginFormatVersion[] Versions, string CurrentVersion);
+    string[] Extensions, PluginFormatVersion[] Versions, string CurrentVersion, PluginCommand[]? Commands = null);
+internal sealed record PluginCommand(string Name, string Description, int ApiVersion = 1);
 internal sealed record PluginEntry(string Path, long Size, bool IsDirectory = false,
     int? EntryIndex = null, long? Offset = null, long? StoredSize = null);
 internal sealed record PluginOutput(string EntryPath, string Destination, bool IsDirectory = false);
@@ -45,6 +46,8 @@ internal sealed record PluginRequest {
     public string[]? EntryPaths { get; init; }
     public PluginOutput[]? Outputs { get; init; }
     public bool Overwrite { get; init; }
+    public string? Command { get; init; }
+    public string[]? Arguments { get; init; }
     }
 
 internal sealed record PluginResponse {

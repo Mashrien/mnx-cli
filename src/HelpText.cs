@@ -13,10 +13,6 @@ internal static class HelpText {
         Console.WriteLine("Options");
         Row("-r", "--recursive", "List descendants and show each entry's path.");
         Row("-L", "--extlist=\"PATHS\"", "Extract comma-separated files or folders.");
-        if (!interactive) {
-            Row("", "--erange FIRST:LAST", "List/extract inclusive native entry numbers (zero-based).");
-            Row("", "--drange OFFSET:LENGTH", "Extract decoded bytes from one file; accepts 0x hex.");
-            }
         Row("", "--ids", "Include entry IDs in list and search results.");
         Row("", "--overwrite", "Replace existing extraction output files.");
         Row("", "--password-env VARIABLE", "Read the archive password from VARIABLE.");

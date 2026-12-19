@@ -6,7 +6,7 @@ internal sealed partial class PluginArchive {
     /// <summary>Offsets address decoded member bytes. Providers own codec and archive seeking.</summary>
     internal int CopyDataRange(string entry, long offset, long length, string destination, bool overwrite) {
         if ((_actions & PluginActions.StreamEntry) == 0) {
-            throw new NotSupportedException("This provider does not support entry streaming for --drange.");
+            throw new NotSupportedException("This provider does not support entry streaming for --range.");
             }
         Node node = Resolve(entry);
         if (node.IsDirectory) {

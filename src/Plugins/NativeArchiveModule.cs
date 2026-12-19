@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Mash.UI.MNXFile.CLI.Plugins;
 
 /// <summary>A loaded archive module and its declared formats. Uses the required ABI 1 exports only.</summary>
-internal sealed unsafe class NativeArchiveModule {
+internal sealed unsafe partial class NativeArchiveModule {
     private readonly nint _library;
     private string _hostVersion = PluginProtocol.HostVersion;
     private readonly delegate* unmanaged[Cdecl]<byte*, int, nint, nint, byte**, int*, int> _request;
@@ -30,6 +30,10 @@ internal sealed unsafe class NativeArchiveModule {
         Format = Invoke(new PluginRequest { Operation = "describe" }).Format
             ?? throw new InvalidDataException("The plugin returned no format descriptor.");
         PluginDescriptorValidation.Validate(Format);
+        PluginCommandRouter.Validate(Format.Commands);
+        if (Format.Commands is { Length: > 0 }) {
+            GetExport("mnx_plugin_command");
+            }
         _hostVersion = PluginProtocol.CompatibleHostVersion(Format);
         _signatures = Format.Versions.Select(entry => (entry, Convert.FromHexString(entry.MagicHex))).ToArray();
         SignatureLength = _signatures.Where(entry => !entry.Version.MagicFlags.HasFlag(MagicFlags.FromEnd))
