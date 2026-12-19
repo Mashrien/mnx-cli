@@ -40,6 +40,8 @@ internal sealed class PluginCatalog {
     private static PluginCatalog DiscoverInstalled() {
         List<string> directories = new List<string>();
         if (UserDirectory() is { } user) {
+            // A CLI override can be updated without changing a GUI's older provider.
+            directories.Add(Path.Combine(user, "cli"));
             directories.Add(user);
             }
         if (OperatingSystem.IsLinux()) {

@@ -6,6 +6,8 @@ namespace Mash.UI.MNXFile.CLI.Plugins;
 
 /// <summary>A loaded archive module and its declared formats. Uses the required ABI 1 exports only.</summary>
 internal sealed unsafe class NativeArchiveModule {
+    private readonly nint _library;
+    private string _hostVersion = PluginProtocol.HostVersion;
     private readonly delegate* unmanaged[Cdecl]<byte*, int, nint, nint, byte**, int*, int> _request;
     private readonly delegate* unmanaged[Cdecl]<byte*, void> _release;
     private readonly (PluginFormatVersion Version, byte[] Magic)[] _signatures;
@@ -15,6 +17,7 @@ internal sealed unsafe class NativeArchiveModule {
     internal int SignatureLength { get; }
 
     internal NativeArchiveModule(string path, nint library) {
+        _library = library;
         LibraryPath = path;
         delegate* unmanaged[Cdecl]<uint> abi = (delegate* unmanaged[Cdecl]<uint>)Export(library, "mnx_plugin_abi_version");
         uint version = abi();
@@ -27,6 +30,7 @@ internal sealed unsafe class NativeArchiveModule {
         Format = Invoke(new PluginRequest { Operation = "describe" }).Format
             ?? throw new InvalidDataException("The plugin returned no format descriptor.");
         PluginDescriptorValidation.Validate(Format);
+        _hostVersion = PluginProtocol.CompatibleHostVersion(Format);
         _signatures = Format.Versions.Select(entry => (entry, Convert.FromHexString(entry.MagicHex))).ToArray();
         SignatureLength = _signatures.Where(entry => !entry.Version.MagicFlags.HasFlag(MagicFlags.FromEnd))
             .Select(entry => entry.Version.MagicOffset + entry.Magic.Length).DefaultIfEmpty(4).Max();
@@ -56,15 +60,7 @@ internal sealed unsafe class NativeArchiveModule {
 
     internal PluginResponse Invoke(PluginRequest input, CancellationToken cancellation = default) {
         cancellation.ThrowIfCancellationRequested();
-        PluginRequest request = input with {
-            HostVersion = PluginProtocol.HostVersion,
-            MinPluginVersion = PluginProtocol.MinPluginVersion,
-            MaxPluginVersion = PluginProtocol.MaxPluginVersion,
-            };
-        byte[] json = JsonSerializer.SerializeToUtf8Bytes(request, PluginJson.Default.PluginRequest);
-        if (json.Length > PluginProtocol.MaxMessageBytes) {
-            throw new IOException("The archive request is too large.");
-            }
+        byte[] json = RequestBytes(input);
 
         byte* response = null;
         int length = 0;
@@ -80,34 +76,59 @@ internal sealed unsafe class NativeArchiveModule {
             fixed (byte* bytes = json) {
                 status = _request(bytes, json.Length, cancel, cancelState, &response, &length);
                 }
-            if (status != 0 || response == null) {
-                throw new IOException($"The archive module returned transport status {status} with no usable response.");
-                }
-            if (length <= 0 || length > PluginProtocol.MaxMessageBytes) {
-                throw new IOException($"Invalid archive module response length ({length}).");
-                }
-            PluginResponse result = JsonSerializer.Deserialize(new ReadOnlySpan<byte>(response, length), PluginJson.Default.PluginResponse)
-                ?? throw new IOException("The archive plugin returned an empty response.");
-            if (result.Cancelled) {
-                throw new OperationCanceledException(result.Error ?? "Archive operation cancelled.", cancellation);
-                }
-            if (result.Error is not null) {
-                throw new IOException(result.Error);
-                }
-            return result;
+            return ReadResponse(status, response, length, cancellation);
             }
         finally {
-            if (response != null) {
-                _release(response);
-                }
+            ReleaseResponse(response);
             if (state.IsAllocated) {
                 state.Free();
                 }
             }
         }
 
+    internal nint GetExport(string name) {
+        return Export(_library, name);
+        }
+
+    internal byte[] RequestBytes(PluginRequest input) {
+        PluginRequest request = input with {
+            HostVersion = _hostVersion,
+            MinPluginVersion = PluginProtocol.MinPluginVersion,
+            MaxPluginVersion = PluginProtocol.MaxPluginVersion,
+            };
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(request, PluginJson.Default.PluginRequest);
+        if (json.Length > PluginProtocol.MaxMessageBytes) {
+            throw new IOException("The archive request is too large.");
+            }
+        return json;
+        }
+
+    internal PluginResponse ReadResponse(int status, byte* response, int length, CancellationToken cancellation) {
+        if (status != 0 || response == null) {
+            throw new IOException($"The archive module returned transport status {status} with no usable response.");
+            }
+        if (length <= 0 || length > PluginProtocol.MaxMessageBytes) {
+            throw new IOException($"Invalid archive module response length ({length}).");
+            }
+        PluginResponse result = JsonSerializer.Deserialize(new ReadOnlySpan<byte>(response, length), PluginJson.Default.PluginResponse)
+            ?? throw new IOException("The archive plugin returned an empty response.");
+        if (result.Cancelled) {
+            throw new OperationCanceledException(result.Error ?? "Archive operation cancelled.", cancellation);
+            }
+        if (result.Error is not null) {
+            throw new IOException(result.Error);
+            }
+        return result;
+        }
+
+    internal void ReleaseResponse(byte* response) {
+        if (response != null) {
+            _release(response);
+            }
+        }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int IsCancelled(nint state) {
+    internal static int IsCancelled(nint state) {
         try {
             return GCHandle.FromIntPtr(state).Target is CancellationToken token && token.IsCancellationRequested ? 1 : 0;
             }

@@ -27,7 +27,8 @@ internal sealed record PluginFormatVersion(string Version, string MagicHex, Plug
     MagicFlags MagicFlags = MagicFlags.None, int MagicOffset = 0, int MagicSize = 0);
 internal sealed record PluginFormat(string Id, string Name, string Version, string MinHostVersion, string MaxHostVersion,
     string[] Extensions, PluginFormatVersion[] Versions, string CurrentVersion);
-internal sealed record PluginEntry(string Path, long Size, bool IsDirectory = false);
+internal sealed record PluginEntry(string Path, long Size, bool IsDirectory = false,
+    int? EntryIndex = null, long? Offset = null, long? StoredSize = null);
 internal sealed record PluginOutput(string EntryPath, string Destination, bool IsDirectory = false);
 
 internal sealed record PluginRequest {
@@ -74,6 +75,16 @@ internal static class PluginProtocol {
     internal const string HostVersion = "3.1.0";
     internal const string MinPluginVersion = "1.0.0";
     internal const string MaxPluginVersion = "2.1.999.65535";
+
+    // The newer host retains the original request and stream ABI for older modules.
+    internal static string CompatibleHostVersion(PluginFormat format) {
+        foreach (string supported in new[] { HostVersion, "3.0.0" }) {
+            if (Supports(supported, format.MinHostVersion, format.MaxHostVersion)) {
+                return supported;
+                }
+            }
+        throw new NotSupportedException($"Module requires MNXArchiver {format.MinHostVersion}–{format.MaxHostVersion}.");
+        }
 
     internal static bool Supports(string value, string minimum, string maximum) {
         return Version.TryParse(value, out Version? version)

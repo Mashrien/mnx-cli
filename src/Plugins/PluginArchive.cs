@@ -5,8 +5,9 @@ using Mash.UI.MNXFile.Tools;
 namespace Mash.UI.MNXFile.CLI.Plugins;
 
 /// <summary>An archive opened through an MNXArchiver archive module. The module performs all archive I/O.</summary>
-internal sealed class PluginArchive {
-    private sealed record Node(string Path, bool IsDirectory, long Size);
+internal sealed partial class PluginArchive {
+    private sealed record Node(string Path, bool IsDirectory, long Size,
+        int? EntryIndex = null, long? Offset = null, long? StoredSize = null);
     private readonly NativeArchiveModule _module;
     private readonly PluginFormatVersion _version;
     private readonly PluginActions _actions;
@@ -24,11 +25,23 @@ internal sealed class PluginArchive {
         if (entries.Length > PluginProtocol.MaxEntries) {
             throw new InvalidDataException("The archive listing has too many entries.");
             }
+        HashSet<int> entryNumbers = new HashSet<int>();
+        long archiveLength = new FileInfo(path).Length;
         foreach (PluginEntry entry in entries) {
             if (entry is null || entry.Size < 0) {
                 throw new InvalidDataException("The module returned an invalid entry.");
                 }
             ValidateEntryPath(entry.Path);
+            if (entry.EntryIndex < 0 || entry.Offset < 0 || entry.StoredSize < 0) {
+                throw new InvalidDataException("The module returned negative entry metadata.");
+                }
+            if (entry.EntryIndex.HasValue && !entryNumbers.Add(entry.EntryIndex.Value)) {
+                throw new InvalidDataException("The module returned duplicate entry numbers.");
+                }
+            if (entry.Offset.HasValue && entry.StoredSize.HasValue
+                && entry.Offset.Value > archiveLength - entry.StoredSize.Value) {
+                throw new InvalidDataException("The module returned an entry outside the archive.");
+                }
             if (entry.IsDirectory) {
                 if (entry.Size != 0 || !_folderRecords.Add(entry.Path)) {
                     throw new InvalidDataException("Invalid directory record: " + entry.Path);
@@ -36,7 +49,8 @@ internal sealed class PluginArchive {
                 AddFolders(entry.Path);
                 continue;
                 }
-            if (!_nodes.TryAdd(entry.Path, new Node(entry.Path, false, entry.Size))) {
+            if (!_nodes.TryAdd(entry.Path, new Node(entry.Path, false, entry.Size,
+                entry.EntryIndex, entry.Offset, entry.StoredSize))) {
                 throw new InvalidDataException("Duplicate file or folder in archive: " + entry.Path);
                 }
             AddFolders(Parent(entry.Path));
@@ -113,7 +127,7 @@ internal sealed class PluginArchive {
         return _nodes.Values.Where(node => node.Path.StartsWith(prefix, StringComparison.Ordinal));
         }
 
-    internal int List(string? folder, bool recursive) {
+    internal int List(string? folder, bool recursive, EntryRange? range = null) {
         string selected = "";
         if (folder is not null) {
             Node node = Resolve(folder);
@@ -123,7 +137,23 @@ internal sealed class PluginArchive {
             selected = node.Path;
             }
         IEnumerable<Node> entries = recursive ? Descendants(selected) : _nodes.Values.Where(node => Parent(node.Path) == selected);
+        if (range.HasValue) {
+            ValidateRange(range.Value);
+            // Native slots address files across the catalogue, including nested paths.
+            entries = Descendants(selected).Where(node => range.Value.Contains(node.EntryIndex));
+            recursive = true;
+            }
         return Print(entries, recursive, folder is null ? null : "/" + selected, "entries");
+        }
+
+    private void ValidateRange(EntryRange range) {
+        int highest = _nodes.Values.Select(node => node.EntryIndex ?? -1).DefaultIfEmpty(-1).Max();
+        if (highest < 0) {
+            throw new NotSupportedException("This provider does not supply native entry numbers for --erange.");
+            }
+        if (range.Last > highest) {
+            throw new ArgumentOutOfRangeException(nameof(range), $"The last native entry number is {highest}.");
+            }
         }
 
     internal int Search(string text) {
@@ -138,7 +168,17 @@ internal sealed class PluginArchive {
         if (heading is not null) {
             Console.WriteLine(ListDisplay.DisplayPath(heading));
             }
+        bool showOffsets = entries.Any(node => node.Offset.HasValue || node.EntryIndex.HasValue);
+        if (showOffsets) {
+            Console.WriteLine("     Entry      Archive offset    Stored bytes  Entry details");
+            }
         foreach (Node node in entries) {
+            if (showOffsets) {
+                string number = node.EntryIndex?.ToString(CultureInfo.InvariantCulture) ?? "-";
+                string offset = node.Offset.HasValue ? "0x" + node.Offset.Value.ToString("X16", CultureInfo.InvariantCulture) : "-";
+                string stored = node.StoredSize?.ToString(CultureInfo.InvariantCulture) ?? "-";
+                Console.Write($"{number.PadLeft(10)}  {offset.PadLeft(18)}  {stored.PadLeft(14)}  ");
+                }
             Console.WriteLine(ListDisplay.Row(node.IsDirectory, ListDisplay.DisplayPath(Name(node.Path)), (ulong)node.Size, null,
                 nameWidth, byteWidth, recursivePath: recursive ? PathCompression.CompressPath(node.Path) : null));
             }
@@ -161,13 +201,20 @@ internal sealed class PluginArchive {
         }
 
     /// <summary>Extracts one entry to DEST (a file, or a folder's contents), or a selection list under DEST keeping archive paths.</summary>
-    internal int Extract(string? selection, string entry, string destination, bool overwrite) {
+    internal int Extract(string? selection, string entry, string destination, bool overwrite, EntryRange? range = null) {
         if ((_actions & PluginActions.Extract) == 0) {
             throw new NotSupportedException($"The {_module.Format.Name} module cannot extract format version {_version.Version}.");
             }
         string target = Path.GetFullPath(destination);
         List<PluginOutput> outputs = new List<PluginOutput>();
-        if (selection is null) {
+        if (range.HasValue) {
+            ValidateRange(range.Value);
+            foreach (Node node in _nodes.Values.Where(node => range.Value.Contains(node.EntryIndex))) {
+                string output = Path.Combine(target, node.Path.Replace('/', Path.DirectorySeparatorChar));
+                outputs.Add(new PluginOutput(node.Path, output));
+                }
+            }
+        else if (selection is null) {
             Node node = Resolve(entry);
             if (node.IsDirectory) {
                 AddTree(node, target, outputs, includeSelf: false);

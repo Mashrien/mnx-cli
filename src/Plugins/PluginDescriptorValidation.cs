@@ -13,7 +13,8 @@ internal static class PluginDescriptorValidation {
         if (!PluginProtocol.Supports(release, PluginProtocol.MinPluginVersion, PluginProtocol.MaxPluginVersion)) {
             throw new NotSupportedException($"Module release {release} is outside {PluginProtocol.MinPluginVersion}–{PluginProtocol.MaxPluginVersion}.");
             }
-        if (!PluginProtocol.Supports(PluginProtocol.HostVersion, minimumHost, maximumHost)) {
+        if (!PluginProtocol.Supports(PluginProtocol.HostVersion, minimumHost, maximumHost)
+            && !PluginProtocol.Supports("3.0.0", minimumHost, maximumHost)) {
             throw new NotSupportedException($"Module requires MNXArchiver {minimumHost}–{maximumHost}; mnx implements host {PluginProtocol.HostVersion}.");
             }
         }

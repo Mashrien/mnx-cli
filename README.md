@@ -2,6 +2,38 @@
 
 **Terminal tools for large network archives and NAS backups.**
 
+## RPF entry offsets and ranges
+
+The Scarlett provider adds native entry numbers, hexadecimal archive offsets,
+and stored byte counts to RPF listings. Entry numbers are zero-based RPF table
+slots and remain the same when the displayed paths are sorted. Physical offsets
+point at stored payloads (including resource prefixes and any padding); they are
+not offsets into decoded file data.
+
+```sh
+mnx --list game.rpf -r
+mnx --list game.rpf --erange 10:12
+mnx --extract game.rpf ./selected --erange 10:12
+mnx --extract game.rpf path/resource.bin ./part.bin --drange 0x1000:64KiB
+mnx --drange game.rpf path/resource.bin 0x1000 64KiB ./part.bin
+```
+
+`--erange FIRST:LAST` selects both endpoints and preserves paths when extracting.
+`--drange OFFSET:LENGTH` extracts exactly that many **decoded** bytes from one
+file; offsets and lengths accept decimal bytes, size suffixes, or `0x` hex.
+The existing `--range ARCHIVE PATH OFFSET LENGTH DEST` command remains an alias.
+Ranges outside the file fail before creating output. A zero-length range is
+allowed, including at EOF. Existing output requires `--overwrite`.
+
+Data ranges use the provider's existing streaming ABI and a bounded 128 KiB
+transfer buffer. The provider handles seeking/decompression. Entry ranges need
+a provider that supplies native entry numbers. These options are mutually
+exclusive with each other and with `--extlist` on an extraction command.
+
+The CLI checks `~/.config/mnxarchiver/plugins/cli/` before the shared plugin
+directory. A file there overrides the same plugin filename for the CLI only,
+allowing a new CLI provider to coexist with an older GUI installation.
+
 MNX was created for archives/backups that can reach hundreds of gigabytes or
 terabytes on network storage. Its front index lets these tools browse/search without
 scanning payloads; bounded-memory streaming and chunk extents keep large transfers
