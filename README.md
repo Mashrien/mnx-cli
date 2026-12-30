@@ -5,7 +5,9 @@
 ## RPF provider commands
 
 The RPF provider registers `--rpf`; its syntax and all format-specific work live
-in the provider. These commands are available in `mnx`, not the interactive shell.
+in the provider. Use `mnx --rpf ...` from a terminal, or `rpf ...` inside `mnxi`.
+Provider commands take an explicit archive path and leave the interactive
+session's open archive and current directory unchanged.
 
 ```sh
 mnx --rpf game.rpf --list
@@ -40,7 +42,33 @@ member ranges through streaming providers.
 
 The CLI checks `~/.config/mnxarchiver/plugins/cli/` before the shared plugin
 folder. A file there overrides the same filename for the CLI only, allowing a
-new provider to coexist with an older GUI installation.
+new provider to coexist with an older GUI installation. Both `mnx` and `mnxi`
+use these same directories, signature checks and version negotiation.
+
+### Interactive plugin archives
+
+`mnxi` can open any archive recognized by an installed format plugin. Use `plugins`
+to see loaded modules and rejection reasons; `help` includes provider commands.
+
+```text
+open example.rpa
+list
+cd folder
+list -r
+search hello
+extract hello.txt restored.txt
+range hello.txt 0 64 header.bin
+cd ..
+info
+close
+rpf --help
+```
+
+Folder navigation and Tab completion work for plugin entries. `extract` accepts
+`--overwrite`, wildcards and `--extlist` just as it does in `mnx`. `range` requires
+the provider's streaming capability. Create, add, delete, verify and compact
+remain MNX-only commands in both CLIs; the GUI exposes the editing operations
+advertised by each provider. Image and video providers are GUI-only.
 
 ### Adding provider commands
 
@@ -74,7 +102,7 @@ Single-hyphen full names such as `-recursive` are rejected. Use a standalone
 
 ## Downloads and installation
 
-Latest source changes: [MNXArchiver archive plugins](docs/releases/1.3.0-alpha.9.md).
+Latest source changes: [interactive archive plugins](docs/releases/1.5.0.15.md).
 
 [Releases](https://github.com/Mashrien/mnx-cli/releases) contain **mnx-cli** RPM/DEB,
 a portable Linux tar and a Windows x64 ZIP. Every package contains both `mnx` and

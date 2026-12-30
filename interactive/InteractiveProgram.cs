@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using MNX;
+using Mash.UI.MNXFile.CLI.Plugins;
 
 namespace Mash.UI.MNXFile.CLI;
 
@@ -16,10 +17,10 @@ internal static class InteractiveProgram {
     }
 
 /// <summary>Keep one archive open while each command uses the same CLI operations.</summary>
-internal sealed class InteractiveSession : IDisposable {
+internal sealed partial class InteractiveSession : IDisposable {
     internal static readonly string[] CommandNames = {
         "help", "open", "create", "close", "pwd", "cd", "list", "search", "info",
-        "add", "extract", "delete", "compact", "verify", "version", "quit"
+        "add", "extract", "range", "delete", "compact", "verify", "plugins", "version", "quit"
         };
     private Archive? _archive;
     private Guid _directory;
@@ -153,27 +154,34 @@ internal sealed class InteractiveSession : IDisposable {
                 return;
             case "pwd":
                 RequireCount(command, 1, "pwd");
-                RequireArchive();
+                RequireOpenPath();
                 Console.WriteLine(CurrentPath());
                 return;
             case "cd":
                 RequireCount(command, 2, "cd ARCHIVE-DIRECTORY");
                 ChangeDirectory(command[1]);
                 return;
+            case "plugins":
+                RequireCount(command, 1, "plugins");
+                new CommandApplication().Run(new[] { "--plugins" });
+                return;
             }
 
         if (!CommandNames.Contains(name, StringComparer.Ordinal)) {
+            if (RunProviderCommand(name, command)) {
+                return;
+                }
             throw new ArgumentException($"Unknown command '{command[0]}'. Type help for commands.");
             }
 
-        Archive archive = RequireArchive();
-        List<string> arguments = new List<string> { "--" + name, archive.ArchivePath! };
+        string archivePath = RequireOpenPath();
+        List<string> arguments = new List<string> { "--" + name, archivePath };
         arguments.AddRange(command.Skip(1));
         if (name == "list") {
             CommandApplication.Arguments parsed = CommandApplication.Parse(command, "ids", "recursive");
             parsed.Require(0, 1);
             string path = parsed.Positionals.Count == 0 ? CurrentPath() : ResolvePath(parsed.Positionals[0]);
-            arguments = new List<string> { "--list", archive.ArchivePath!, path };
+            arguments = new List<string> { "--list", archivePath, path };
             if (parsed.Has("ids")) {
                 arguments.Add("--ids");
                 }
@@ -187,7 +195,7 @@ internal sealed class InteractiveSession : IDisposable {
             string? selection = parsed.Get("extlist");
             int count = selection is null ? 2 : 1;
             parsed.Require(count, count);
-            arguments = new List<string> { "--extract", archive.ArchivePath! };
+            arguments = new List<string> { "--extract", archivePath };
             if (selection is null) {
                 arguments.Add(ResolvePath(parsed.Positionals[0]));
                 arguments.Add(parsed.Positionals[1]);
@@ -205,6 +213,17 @@ internal sealed class InteractiveSession : IDisposable {
                 arguments.Add("--overwrite");
                 }
             }
+        else if (name == "range") {
+            CommandApplication.Arguments parsed = CommandApplication.Parse(command, "overwrite");
+            parsed.Require(4, 4);
+            arguments = new List<string> {
+                "--range", archivePath, ResolvePath(parsed.Positionals[0]),
+                parsed.Positionals[1], parsed.Positionals[2], parsed.Positionals[3],
+                };
+            if (parsed.Has("overwrite")) {
+                arguments.Add("--overwrite");
+                }
+            }
         else if (name == "delete") {
             if (command.Length < 2) {
                 throw new ArgumentException($"Usage: {name} ARCHIVE-PATH" + (name == "extract" ? " DEST [--overwrite]" : ""));
@@ -213,10 +232,10 @@ internal sealed class InteractiveSession : IDisposable {
             arguments[2] = ResolvePath(command[1]);
             }
 
-        new CommandApplication(archive, _directory).Run(arguments.ToArray());
+        new CommandApplication(_archive, _directory, _pluginArchive).Run(arguments.ToArray());
         // A deletion of this directory or an ancestor moves the prompt to the root.
-        if (_directory != archive.RootDirectoryId && archive.GetFile(_directory) is null) {
-            _directory = archive.RootDirectoryId;
+        if (_archive is not null && _directory != _archive.RootDirectoryId && _archive.GetFile(_directory) is null) {
+            _directory = _archive.RootDirectoryId;
             }
         }
 
@@ -224,6 +243,9 @@ internal sealed class InteractiveSession : IDisposable {
         CommandApplication.Arguments parsed = CommandApplication.Parse(command, "password-env");
         parsed.Require(1, 1);
         string path = Path.GetFullPath(parsed.Positionals[0]);
+        if (OpenPlugin(path, parsed)) {
+            return;
+            }
         string? password = CommandApplication.Password(parsed);
         Archive opened = new Archive();
         try {
@@ -267,6 +289,9 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private string CurrentPath() {
+        if (_pluginArchive is not null) {
+            return "/" + _pluginDirectory;
+            }
         Archive archive = RequireArchive();
         if (_directory == archive.RootDirectoryId) {
             return "/";
@@ -276,7 +301,7 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private string ResolvePath(string value) {
-        if (Guid.TryParse(value, out Guid id)) {
+        if (_pluginArchive is null && Guid.TryParse(value, out Guid id)) {
             return id.ToString();
             }
 
@@ -301,6 +326,10 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private void ChangeDirectory(string path) {
+        if (_pluginArchive is not null) {
+            _pluginDirectory = _pluginArchive.DirectoryPath(ResolvePath(path));
+            return;
+            }
         Archive archive = RequireArchive();
         string resolved = ResolvePath(path);
         if (resolved == "/" || resolved == archive.RootDirectoryId.ToString()) {
@@ -317,7 +346,7 @@ internal sealed class InteractiveSession : IDisposable {
         }
 
     private string Prompt() {
-        return _archive is null ? "mnxi> " : "mnxi:" + CurrentPath() + "> ";
+        return _archive is null && _pluginArchive is null ? "mnxi> " : "mnxi:" + CurrentPath() + "> ";
         }
 
     private IReadOnlyList<string> Complete(string text) {
@@ -332,16 +361,20 @@ internal sealed class InteractiveSession : IDisposable {
         bool nextArgument = text.Length > 0 && char.IsWhiteSpace(text[text.Length - 1]);
         if (arguments.Length == 0 || (arguments.Length == 1 && !nextArgument)) {
             string prefix = arguments.Length == 0 ? "" : arguments[0];
-            return CommandNames.Where(command => command.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Select(command => command + " ").ToArray();
+            return CompletionCommands().Where(command => command.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Select(command => command + " ").ToArray();
             }
 
         string commandName = arguments[0].ToLowerInvariant();
         string fragment = nextArgument ? "" : arguments[arguments.Length - 1];
         string[] previous = nextArgument ? arguments : arguments[..^1];
         List<string> candidates = new List<string>();
-        bool archivePath = commandName is "cd" or "list" or "delete" || (commandName == "extract" && previous.Length == 1);
+        bool archivePath = commandName is "cd" or "list" or "delete"
+            || ((commandName is "extract" or "range") && previous.Length == 1);
         try {
-            if (archivePath && _archive is not null) {
+            if (archivePath && _pluginArchive is not null) {
+                CompletePluginPath(commandName, fragment, candidates);
+                }
+            else if (archivePath && _archive is not null) {
                 string resolved = ResolvePath(fragment);
                 foreach (KeyValuePair<Guid, string> entry in CommandApplication.Paths(_archive)) {
                     VFile file = _archive.GetFile(entry.Key)!;
@@ -387,7 +420,7 @@ internal sealed class InteractiveSession : IDisposable {
         Console.WriteLine("Usage: mnxi [ARCHIVE] [--password-env VARIABLE]");
         Console.WriteLine();
         Console.WriteLine("Commands");
-        HelpText.Row("", "open ARCHIVE", "Open an archive.");
+        HelpText.Row("", "open ARCHIVE", "Open an MNX archive or an installed plugin's format.");
         HelpText.Row("", "create ARCHIVE", "Create and open an archive.");
         HelpText.Row("", "close", "Close the current archive.");
         HelpText.Row("", "pwd", "Show the current archive directory.");
@@ -400,7 +433,9 @@ internal sealed class InteractiveSession : IDisposable {
         HelpText.Row("", "add DISK-PATH [DISK-PATH ...]", "Add into the current archive directory.");
         HelpText.Row("", "extract ARCHIVE-PATH DEST", "Extract an entry to a file or directory.");
         HelpText.Row("", "extract DEST --extlist=\"PATHS\"", "Extract several entries, keeping their archive paths.");
+        HelpText.Row("", "range PATH OFFSET LENGTH DEST", "Copy decoded bytes; requires an entry-stream provider.");
         HelpText.Row("", "delete ARCHIVE-PATH", "Delete an entry.");
+        HelpText.Row("", "plugins", "List loaded archive plugins and rejected modules.");
         HelpText.Row("", "help", "Display this help.");
         HelpText.Row("", "version", "Display both program and MNXFile library version");
         HelpText.Row("", "quit, exit", "Close the archive and exit.");
@@ -409,6 +444,9 @@ internal sealed class InteractiveSession : IDisposable {
         HelpText.Row("-h", "--help", "Display this help.");
         HelpText.Row("-V", "--version", "Display both program and MNXFile library version");
         HelpText.ArchiveOptions(interactive: true);
+        PluginCommandRouter.PrintHelp(interactive: true);
+        Console.WriteLine("Plugin archives support list, search, info, extract and range; create/add/delete/verify/compact require MNX.");
+        Console.WriteLine("Provider commands take an explicit archive path and do not change the open session.");
         Console.WriteLine("Quote paths containing spaces. / starts at the archive root; .. selects the parent.");
         Console.WriteLine("Disk paths are relative to the process working directory. Shell expressions stay literal.");
         Console.WriteLine("Up/Down recalls session history; Left/Right/Home/End edits; Tab completes commands and paths.");
@@ -418,6 +456,8 @@ internal sealed class InteractiveSession : IDisposable {
     private void Close() {
         _archive?.Dispose();
         _archive = null;
+        _pluginArchive = null;
+        _pluginDirectory = "";
         _directory = Guid.Empty;
         }
 

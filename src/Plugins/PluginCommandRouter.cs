@@ -72,17 +72,22 @@ internal static class PluginCommandRouter {
             }
         }
 
-    internal static void PrintHelp() {
+    internal static IReadOnlyCollection<string> CommandNames() {
+        return Providers().Keys;
+        }
+
+    internal static void PrintHelp(bool interactive = false) {
         try {
             Dictionary<string, NativeArchiveModule> providers = Providers();
             if (providers.Count == 0) {
                 return;
                 }
             Console.WriteLine();
-            Console.WriteLine("Plugin commands (use --COMMAND --help for provider options)");
+            string prefix = interactive ? "" : "--";
+            Console.WriteLine("Plugin commands (use " + prefix + "COMMAND --help for provider options)");
             foreach (KeyValuePair<string, NativeArchiveModule> item in providers.OrderBy(pair => pair.Key, StringComparer.Ordinal)) {
                 PluginCommand command = item.Value.Format.Commands!.Single(entry => entry.Name == item.Key);
-                HelpText.Row("", "--" + command.Name, command.Description);
+                HelpText.Row("", prefix + command.Name, command.Description);
                 }
             }
         catch (Exception error) {

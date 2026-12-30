@@ -12,6 +12,24 @@ internal sealed partial class PluginArchive {
     private readonly PluginFormatVersion _version;
     private readonly PluginActions _actions;
     private readonly string _path;
+    internal string ArchivePath => _path;
+
+    // Navigation stays in the host; archive reads remain owned by the provider.
+    internal IEnumerable<(string Path, bool IsDirectory)> NavigationEntries {
+        get {
+            foreach (Node node in _nodes.Values) {
+                yield return (node.Path, node.IsDirectory);
+                }
+            }
+        }
+
+    internal string DirectoryPath(string requested) {
+        Node node = Resolve(requested);
+        if (!node.IsDirectory) {
+            throw new ArgumentException("The selected entry is not an archive directory.");
+            }
+        return node.Path;
+        }
     // Slash-separated archive paths without a leading slash; the root is "".
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _folderRecords = new(StringComparer.Ordinal);

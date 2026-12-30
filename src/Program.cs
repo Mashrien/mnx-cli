@@ -14,9 +14,11 @@ namespace Mash.UI.MNXFile.CLI;
 internal sealed class CommandApplication {
     private const long MiB = 1024L * 1024;
     private readonly Archive? _activeArchive;
+    private readonly PluginArchive? _activePlugin;
     private readonly Guid _parentDirectory;
-    public CommandApplication(Archive? activeArchive = null, Guid parentDirectory = default) {
+    public CommandApplication(Archive? activeArchive = null, Guid parentDirectory = default, PluginArchive? activePlugin = null) {
         _activeArchive = activeArchive;
+        _activePlugin = activePlugin;
         _parentDirectory = parentDirectory;
         }
 
@@ -692,6 +694,9 @@ internal sealed class CommandApplication {
         }
 
     private ArchiveLease Open(Arguments args) {
+        if (_activePlugin is not null) {
+            throw new NotSupportedException("Plugin archives support list, search, info, extract and range in this CLI. This operation requires an MNX archive.");
+            }
         if (_activeArchive is not null) {
             return new ArchiveLease(_activeArchive, ownsArchive: false);
             }
@@ -712,6 +717,9 @@ internal sealed class CommandApplication {
 
     /// <summary>Opens a non-MNX archive through an installed MNXArchiver module, or returns null.</summary>
     private PluginArchive? OpenPlugin(Arguments args) {
+        if (_activePlugin is not null) {
+            return _activePlugin;
+            }
         return _activeArchive is null ? PluginArchive.TryOpen(args.Positionals[0]) : null;
         }
 
